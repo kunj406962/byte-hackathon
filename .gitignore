@@ -50,3 +50,8 @@ lerna-debug.log*
 
 # Agent skills
 /.*/skills/
+
+# Local project artifacts
+.env.*
+!.env.example
+graphify-out/

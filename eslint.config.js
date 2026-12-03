@@ -1,7 +1,14 @@
-import base from "@inglorious/eslint-config/browser"
+import browser from "@inglorious/eslint-config/browser"
+import typescript from "@inglorious/eslint-config/typescript"
 
 export default [
-  { ignores: ["dist/**"] },
-  ...base,
-  { rules: { "no-magic-numbers": "off" } },
+  { ignores: ["dist/**", ".agents/**", "graphify-out/**"] },
+  ...browser,
+  ...typescript,
+  {
+    rules: {
+      "no-magic-numbers": "off",
+      "@typescript-eslint/no-magic-numbers": "off",
+    },
+  },
 ]

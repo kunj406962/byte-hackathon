@@ -1,0 +1,4 @@
+# GitHub requires CODEOWNERS to have write access. Team roles are in AGENTS.md.
+# @kunj406962 is the repository owner and the verified author of the starter.
+/src/gameplay/ @kunj406962
+/tests/gameplay/ @kunj406962

@@ -1,43 +1,41 @@
-# Byte Hackathon
+# SWARM Lite
 
-A game made with the [Inglorious Engine](https://inglorious-engine.vercel.app/), scaffolded by [@inglorious/create-game](https://www.npmjs.com/package/@inglorious/create-game).
+SWARM is a client-side evolutionary strategy game for the browser. Set a starting genome, steer a colony with pheromones and spend DNA to influence the next generation. One human and two autonomous rivals compete to survive a three-minute match.
 
-It starts as a small, complete game: collect coins before the time runs out. Every coin is worth as many points as your level, and every 5 points takes you up a level. Move with the arrow keys, WASD, a gamepad or a finger; press Space, the gamepad's A button or tap to play again.
+The current foundation runs a deterministic Canvas preview of three 25-organism colonies, with live counts, a timer, results and reset. The preview has a fixed population. Movement, feeding, combat, reproduction, hostile AI, the genome editor and tactical controls are the team’s next slices.
 
-## Getting started
+## Run locally
+
+Use Node.js 26 and pnpm 12.15.0. If pnpm is unavailable, replace `pnpm` with `npx --yes pnpm@12.15.0` in these commands.
 
 ```sh
-pnpm install
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-| Command           | What it does                                  |
-| ----------------- | --------------------------------------------- |
-| `pnpm dev`        | Runs the game, reloading on every save        |
-| `pnpm test`       | Runs the tests in `test/` once                |
-| `pnpm test:watch` | Runs the tests again on every save            |
-| `pnpm build`      | Builds the game into `dist/`, ready to deploy |
-| `pnpm preview`    | Serves the build                              |
-| `pnpm lint`       | Checks the code                               |
-| `pnpm format`     | Formats the code                              |
+| Command                         | Purpose                            |
+| ------------------------------- | ---------------------------------- |
+| `pnpm typecheck`                | Check TypeScript contracts         |
+| `pnpm lint`                     | Check ESLint rules                 |
+| `pnpm test` / `pnpm test:watch` | Run Vitest once or in watch mode   |
+| `pnpm build`                    | Build the static site into `dist/` |
+| `pnpm preview`                  | Serve the production build locally |
+| `pnpm format`                   | Format repository source and docs  |
 
-With `devMode: true` on the `game` entity, the [Redux DevTools](https://github.com/reduxjs/redux-devtools) show every event and entity.
+TypeScript and Vite build the site. Inglorious Engine runs the loop over its Store, Renderer 2D draws the arena, and Inglorious Web templates render the HUD from the same state. Deploy `dist/` to a static host. [Official Forge project and docs](https://github.com/IngloriousCoderz/inglorious-forge)
 
-## How it works
+Install the current official skills for Codex from the source recommended by the Forge maintainers. Change `--agent codex` to match your coding agent. [Official skills migration notice](https://github.com/IngloriousCoderz/forge-skills)
 
-- `src/game.js` is the whole game: `types` say how each kind of thing behaves, `entities` are the things in the game.
-- A type is a set of event handlers. `update` runs every frame with the seconds since the last one; any other name answers an event sent with `api.notify(name, payload)`, like `coinCollect`.
-- Types compose: the player is its own handlers plus `modernControls()` (moves with the input) and `clamped()` (stays on screen).
-- `createControlEntities` maps keys, gamepad buttons and taps to the event names the types listen for.
-- `test/game.test.js` drives the game frame by frame with `createGame`: press keys, advance time, check entities.
+```sh
+npx skills add https://inglorious.dev --agent codex --skill forge forge-best-practices engine engine-best-practices store utils web ui -y
+```
 
-Ideas to make it yours: add an enemy that chases the player, a power-up that slows time, achievements for streaks, a leaderboard.
+## Team branches
 
-## Learn more
+| Developer | Ownership                                             | Branch                       |
+| --------- | ----------------------------------------------------- | ---------------------------- |
+| Xander    | Simulation, shared contracts, integration and release | `feature/simulation-xander`  |
+| Kunj      | Controls, abilities, DNA economy and rival strategy   | `feature/gameplay-kunj`      |
+| Santiago  | Canvas, HUD, menus, visual effects and demo build     | `feature/rendering-santiago` |
 
-- [Engine documentation](https://inglorious-engine.vercel.app/)
-- [Example games](https://github.com/IngloriousCoderz/inglorious-forge/tree/main/examples/games)
-
-## Git hooks
-
-`pnpm install` sets up Git hooks with Husky. Before every commit, the staged files are formatted with Prettier and linted with ESLint, and the commit stops while a warning is left. Before every push, `pnpm test` must pass. Run `git init` before `pnpm install`, or `pnpm prepare` after it, so the hooks are installed.
+Xander integrates verified slices into `main`. [Game design](docs/GAME_DESIGN.md) · [Architecture](docs/ARCHITECTURE.md) · [Team ownership](docs/TEAM_OWNERSHIP.md) · [Git workflow](docs/GIT_WORKFLOW.md)

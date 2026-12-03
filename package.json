@@ -1,10 +1,9 @@
 {
-  "name": "Byte-Hackathon",
+  "name": "swarm-lite",
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "A new game created with @inglorious/create-game",
-  "author": "",
+  "description": "A client-side evolutionary strategy game built with Inglorious Forge",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
@@ -12,25 +11,32 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
-    "prepare": "husky"
+    "prepare": "husky",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@inglorious/engine": "^24.12.0",
     "@inglorious/renderer-2d": "^22.3.0",
     "@inglorious/store": "^12.9.6",
-    "@inglorious/utils": "^5.10.0"
+    "@inglorious/utils": "^5.10.0",
+    "@inglorious/web": "^6.33.0",
+    "lit-html": "^3.3.3"
   },
   "devDependencies": {
     "@inglorious/eslint-config": "^1.2.2",
+    "@types/node": "^26.6.11",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
     "eslint": "^10.15.0",
-    "jsdom": "^31.0.1",
-    "prettier": "^3.10.1",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.2"
+    "jsdom": "^31.0.1",
+    "lint-staged": "^17.6.2",
+    "prettier": "^3.10.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
   },
   "packageManager": "pnpm@12.15.0",
   "engines": {

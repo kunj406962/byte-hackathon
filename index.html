@@ -3,13 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="/logo.png" />
-    <link rel="stylesheet" href="/style.css" />
-    <title>Byte Hackathon</title>
+    <link rel="icon" href="data:," />
+    <title>SWARM Lite</title>
   </head>
-
   <body>
-    <canvas id="canvas" width="800" height="600"></canvas>
-    <script type="module" src="./src/main.js"></script>
+    <main>
+      <h1>SWARM Lite</h1>
+      <p>Development preview with fixed colonies and a live match clock.</p>
+      <canvas
+        id="canvas"
+        role="img"
+        aria-label="Microscopic arena showing three colonies and scattered nutrients"
+      ></canvas>
+      <div id="hud"></div>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
   </body>
 </html>
