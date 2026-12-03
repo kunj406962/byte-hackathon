@@ -1,5 +1,6 @@
 import type {
   AbilityId,
+  DeathCause,
   Genome,
   PheromoneMode,
   Point,
@@ -32,6 +33,8 @@ export interface SimulationEvents {
   organismDeath: {
     organismId: string
     speciesId: SpeciesId
-    cause: "combat" | "starvation"
+    cause: DeathCause
+    killerId: string | null
+    killerSpeciesId: SpeciesId | null
   }
 }

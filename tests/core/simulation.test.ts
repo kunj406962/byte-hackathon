@@ -1,0 +1,363 @@
+import { createRng } from "@inglorious/utils/math/rng.js"
+import { describe, expect, it } from "vitest"
+
+import { GENES, POPULATION_LIMIT, TUNING } from "@/core/constants"
+import { isGenome } from "@/core/engine"
+import { mutate, phenotype, SPECIES_PRESETS } from "@/core/genetics"
+import { addEffect, advanceWorld, placePheromone } from "@/core/simulation"
+import type { Genome, Point, SpeciesId, WorldState } from "@/core/types"
+import { createWorld, spawnOrganism } from "@/core/world"
+
+const { predator, colonizer, survivor } = SPECIES_PRESETS
+const passive: Genome = {
+  aggression: 0,
+  mobility: 0,
+  metabolism: 50,
+  reproduction: 50,
+}
+
+// An empty arena with no nutrient regrowth, for isolated mechanics.
+function arena() {
+  const world = createWorld(7)
+  world.organisms = []
+  world.nutrients = []
+  world.nutrientBudget = -1e9
+  world.match = { phase: "running", elapsedSeconds: 0 }
+  return world
+}
+
+function add(
+  world: WorldState,
+  speciesId: SpeciesId,
+  genome: Genome,
+  position: Point,
+  energy = 50,
+) {
+  const rng = createRng(world.nextId + 1)
+  const organism = spawnOrganism(
+    world,
+    speciesId,
+    position,
+    { ...genome },
+    0,
+    null,
+    rng,
+  )
+  organism.energy = energy
+  organism.reproduceCooldown = 999
+  return organism
+}
+
+const ticks = (world: WorldState, count: number) => {
+  for (let i = 0; i < count; i++) advanceWorld(world, TUNING.tick)
+}
+
+describe("genetics", () => {
+  it("mutates within the 100-point budget, gene cap and step size", () => {
+    const rng = createRng(3)
+    const extremes: Genome[] = [
+      { aggression: 80, mobility: 20, metabolism: 0, reproduction: 0 },
+      { aggression: 100, mobility: 0, metabolism: 0, reproduction: 0 },
+      predator,
+    ]
+    let changed = 0
+    for (const parent of extremes)
+      for (let i = 0; i < 2000; i++) {
+        const child = mutate(parent, rng)
+        expect(isGenome(child)).toBe(true)
+        const moved = GENES.reduce(
+          (sum, g) => sum + Math.abs(child[g] - parent[g]),
+          0,
+        )
+        expect(moved).toBeLessThanOrEqual(TUNING.mutationStep * 2)
+        for (const g of GENES)
+          if (child[g] > parent[g])
+            expect(child[g]).toBeLessThanOrEqual(TUNING.geneMax)
+        if (moved) changed++
+      }
+    expect(changed).toBeGreaterThan(1000)
+  })
+
+  it("directed evolution biases mutations toward the chosen gene", () => {
+    const rng = createRng(5)
+    let free = 0
+    let directed = 0
+    for (let i = 0; i < 2000; i++) {
+      free += mutate(colonizer, rng).mobility - colonizer.mobility
+      directed +=
+        mutate(colonizer, rng, "mobility").mobility - colonizer.mobility
+    }
+    expect(directed).toBeGreaterThan(free + 1000)
+  })
+
+  it("gives every gene a benefit and a cost", () => {
+    const base = phenotype({
+      aggression: 25,
+      mobility: 25,
+      metabolism: 25,
+      reproduction: 25,
+    })
+    const fierce = phenotype({ ...predator, aggression: 55, metabolism: 5 })
+    expect(fierce.damage).toBeGreaterThan(base.damage)
+    expect(fierce.basalBurn).toBeGreaterThan(base.basalBurn)
+    const fast = phenotype({ ...colonizer, mobility: 70, reproduction: 0 })
+    expect(fast.maxSpeed).toBeGreaterThan(base.maxSpeed)
+    expect(fast.movePerPixel).toBeGreaterThan(base.movePerPixel)
+    const frugal = phenotype(survivor)
+    expect(frugal.basalBurn).toBeLessThan(base.basalBurn)
+    expect(frugal.damage).toBeLessThan(base.damage)
+    const fertile = phenotype(colonizer)
+    expect(fertile.reproThreshold).toBeLessThan(base.reproThreshold)
+    expect(fertile.childHealthShare).toBeLessThan(base.childHealthShare)
+  })
+})
+
+describe("metabolism", () => {
+  it("burns energy over time, and high metabolism burns less", () => {
+    const world = arena()
+    const wasteful = add(
+      world,
+      "player",
+      { ...passive, metabolism: 0, reproduction: 100 },
+      { x: 200, y: 300 },
+    )
+    const frugal = add(world, "rival-a", passive, { x: 600, y: 300 })
+    ticks(world, 60)
+    expect(wasteful.energy).toBeLessThan(50)
+    expect(50 - frugal.energy).toBeLessThan(50 - wasteful.energy)
+  })
+
+  it("starves organisms with no energy to death and leaves a corpse", () => {
+    const world = arena()
+    const victim = add(world, "player", passive, { x: 400, y: 300 }, 0)
+    const startHealth = victim.health
+    ticks(world, 30)
+    expect(victim.health).toBeCloseTo(startHealth - TUNING.health.starve, 5)
+
+    const deaths = []
+    for (let i = 0; i < 30 * 20 && world.organisms.length; i++) {
+      advanceWorld(world, TUNING.tick)
+      deaths.push(...world.events.filter((e) => e.type === "death"))
+    }
+    expect(world.organisms).toHaveLength(0)
+    expect(deaths).toEqual([
+      expect.objectContaining({ organismId: victim.id, cause: "starvation" }),
+    ])
+    expect(world.counters.player.starvations).toBe(1)
+    expect(world.nutrients).toHaveLength(1)
+  })
+
+  it("transfers a nutrient's energy exactly once between competing eaters", () => {
+    const world = arena()
+    world.nutrients.push({
+      id: "food",
+      position: { x: 400, y: 300 },
+      energy: 15,
+    })
+    const a = add(world, "player", passive, { x: 397, y: 300 }, 20)
+    const b = add(world, "rival-a", passive, { x: 403, y: 300 }, 20)
+    const feeds = []
+    for (let i = 0; i < 60; i++) {
+      advanceWorld(world, TUNING.tick)
+      feeds.push(...world.events.filter((e) => e.type === "feed"))
+    }
+    expect(world.nutrients).toHaveLength(0)
+    expect(feeds).toHaveLength(1)
+    expect(world.counters.player.feeds + world.counters["rival-a"].feeds).toBe(
+      1,
+    )
+    const eaten =
+      world.counters.player.energyEaten + world.counters["rival-a"].energyEaten
+    expect(eaten).toBeCloseTo(15, 9)
+    expect(a.energy + b.energy).toBeLessThan(40 + 15)
+  })
+})
+
+describe("reproduction", () => {
+  it("divides with inherited genes, a deeper generation and conserved energy", () => {
+    const world = arena()
+    const parent = add(world, "player", colonizer, { x: 400, y: 300 }, 100)
+    parent.reproduceCooldown = 0
+    advanceWorld(world, TUNING.tick)
+
+    const child = world.organisms.find((o) => o.parentId === parent.id)
+    expect(child).toBeDefined()
+    if (!child) return
+    expect(child.generation).toBe(1)
+    expect(isGenome(child.genome)).toBe(true)
+    const drift = GENES.reduce(
+      (sum, g) => sum + Math.abs(child.genome[g] - colonizer[g]),
+      0,
+    )
+    expect(drift).toBeLessThanOrEqual(TUNING.mutationStep * 2)
+    // Parent lost the child's energy, the overhead and less than one tick of burn.
+    const spent = 100 - parent.energy - child.energy
+    expect(spent).toBeGreaterThanOrEqual(TUNING.reproduction.overhead)
+    expect(spent).toBeLessThan(TUNING.reproduction.overhead + 1)
+    expect(parent.reproduceCooldown).toBeGreaterThan(0)
+    expect(world.events).toContainEqual(
+      expect.objectContaining({ type: "birth", parentId: parent.id }),
+    )
+  })
+
+  it("never exceeds the global or per-species population cap", () => {
+    const world = arena()
+    world.nutrientBudget = 0
+    for (let i = 0; i < 200; i++)
+      add(
+        world,
+        i % 2 ? "player" : "rival-a",
+        passive,
+        { x: 20 + (i % 20) * 38, y: 20 + Math.floor(i / 20) * 55 },
+        160,
+      )
+    for (let i = 0; i < 100; i++)
+      add(
+        world,
+        "rival-b",
+        passive,
+        { x: 20 + (i % 20) * 38, y: 580 - Math.floor(i / 20) * 10 },
+        160,
+      )
+    for (const o of world.organisms) o.reproduceCooldown = 0
+    let peak = 0
+    for (let i = 0; i < 30 * 30; i++) {
+      advanceWorld(world, TUNING.tick)
+      peak = Math.max(peak, world.organisms.length)
+      for (const id of ["player", "rival-a", "rival-b"] as const)
+        expect(
+          world.organisms.filter((o) => o.speciesId === id).length,
+        ).toBeLessThanOrEqual(TUNING.speciesLimit)
+    }
+    expect(peak).toBeLessThanOrEqual(POPULATION_LIMIT)
+  })
+})
+
+describe("combat", () => {
+  it("deals gene-based damage once per cooldown", () => {
+    const world = arena()
+    const hunter = add(world, "player", predator, { x: 400, y: 300 }, 100)
+    // Low energy (no regeneration) and fast enough to stay in reach while fleeing.
+    const prey = add(
+      world,
+      "rival-a",
+      { ...passive, mobility: 0 },
+      { x: 414, y: 300 },
+      40,
+    )
+    const start = prey.health
+    let hitTick = -1
+    for (let i = 0; i < 30 && hitTick < 0; i++) {
+      advanceWorld(world, TUNING.tick)
+      if (prey.health < start - 1e-9) hitTick = i
+    }
+    expect(hitTick).toBeGreaterThanOrEqual(0)
+    expect(start - prey.health).toBeCloseTo(phenotype(predator).damage, 9)
+    expect(hunter.energy).toBeLessThan(100)
+
+    const afterFirst = prey.health
+    ticks(world, Math.floor(TUNING.combat.cooldown / TUNING.tick) - 1)
+    expect(prey.health).toBeCloseTo(afterFirst, 9)
+  })
+
+  it("attributes a kill once and removes the dead", () => {
+    const world = arena()
+    const hunter = add(world, "player", predator, { x: 400, y: 300 }, 100)
+    const prey = add(world, "rival-a", passive, { x: 414, y: 300 }, 40)
+    prey.health = 1
+    const deaths = []
+    for (let i = 0; i < 30; i++) {
+      advanceWorld(world, TUNING.tick)
+      deaths.push(...world.events.filter((e) => e.type === "death"))
+    }
+    expect(deaths).toEqual([
+      expect.objectContaining({
+        organismId: prey.id,
+        cause: "combat",
+        killerId: hunter.id,
+        killerSpeciesId: "player",
+      }),
+    ])
+    expect(hunter.kills).toBe(1)
+    expect(world.counters.player.kills).toBe(1)
+    expect(world.organisms).toEqual([hunter])
+  })
+
+  it("lets a toxic bloom harm rivals but not its owner", () => {
+    const world = arena()
+    const owner = add(world, "player", passive, { x: 400, y: 300 }, 40)
+    const rival = add(world, "rival-a", passive, { x: 480, y: 300 }, 40)
+    addEffect(
+      world,
+      {
+        kind: "toxic-bloom",
+        speciesId: "player",
+        position: { x: 400, y: 300 },
+        radius: 200,
+        strength: 30,
+      },
+      10,
+    )
+    const ownerHealth = owner.health
+    ticks(world, 30)
+    expect(owner.health).toBeCloseTo(ownerHealth, 9)
+    expect(rival.health).toBeLessThan(phenotype(passive).maxHealth - 25)
+  })
+})
+
+describe("steering", () => {
+  it("is drawn by attract pheromones and pushed by repel pheromones", () => {
+    const distanceAfter = (mode: "attract" | "repel") => {
+      const world = arena()
+      const o = add(world, "player", survivor, { x: 400, y: 300 }, 150)
+      const signal = { x: 460, y: 300 }
+      placePheromone(world, "player", signal, mode, 120, 10)
+      ticks(world, 60)
+      return Math.hypot(o.position.x - signal.x, o.position.y - signal.y)
+    }
+    expect(distanceAfter("attract")).toBeLessThan(25)
+    expect(distanceAfter("repel")).toBeGreaterThan(100)
+  })
+
+  it("ignores another species' pheromones", () => {
+    const world = arena()
+    const o = add(world, "rival-b", survivor, { x: 400, y: 300 }, 150)
+    placePheromone(world, "player", { x: 460, y: 300 }, "attract", 120, 10)
+    ticks(world, 3)
+    expect(o.behavior).not.toBe("rally")
+  })
+})
+
+describe("determinism", () => {
+  const play = (seed: number) => {
+    const world = createWorld(seed, survivor)
+    for (let i = 0; i < 30 * 20; i++) {
+      if (i === 150)
+        placePheromone(world, "player", { x: 300, y: 300 }, "attract")
+      advanceWorld(world, 1 / 60)
+    }
+    return world
+  }
+
+  it("replays a seed and input sequence exactly", () => {
+    expect(play(11)).toEqual(play(11))
+    expect(play(11).organisms).not.toEqual(play(12).organisms)
+  })
+
+  it("keeps a full seeded match alive, fighting and evolving", () => {
+    const world = createWorld(1, colonizer)
+    for (let i = 0; i < 60 * 180; i++) advanceWorld(world, 1 / 60)
+    const counters = Object.values(world.counters)
+    expect(counters.reduce((s, c) => s + c.births, 0)).toBeGreaterThan(30)
+    expect(counters.reduce((s, c) => s + c.kills, 0)).toBeGreaterThan(10)
+    expect(
+      Math.max(...world.organisms.map((o) => o.generation)),
+    ).toBeGreaterThan(1)
+    for (const o of world.organisms) {
+      expect(
+        Number.isFinite(o.position.x + o.position.y + o.energy + o.health),
+      ).toBe(true)
+      expect(o.energy).toBeLessThanOrEqual(phenotype(o.genome).maxEnergy + 1e-9)
+    }
+  })
+})
