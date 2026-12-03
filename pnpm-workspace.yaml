@@ -1,0 +1,3 @@
+# Inglorious packages are used the day they are published.
+minimumReleaseAgeExclude:
+  - "@inglorious/*"

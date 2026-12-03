@@ -1,0 +1,47 @@
+{
+  "skills": {
+    "engine": {
+      "computedHash": "6a3b7c9ec9a0bdfca005c85ca90a8f8ea217ed71a0a5008a3c4c548712916d18",
+      "source": "inglorious.dev",
+      "sourceType": "well-known",
+      "sourceUrl": "https://inglorious.dev",
+      "wellKnownDigest": "sha256:242df260918bd89d9a1995ce9b377e0c706b500b4f2aa1356edf74904d0e68cf"
+    },
+    "engine-best-practices": {
+      "computedHash": "5f0a15a1f6523a79457ff8b602e1b245128915b29d98fdc21b8b5aa3147e525b",
+      "source": "inglorious.dev",
+      "sourceType": "well-known",
+      "sourceUrl": "https://inglorious.dev",
+      "wellKnownDigest": "sha256:0f09e2efd10d5060633397fefc9a94a1e99af123f127f020d3d2772adc7c6e86"
+    },
+    "forge": {
+      "computedHash": "f06d753081f3c894869293b4e8441bbb967033ec7a243dabedb298ebdac1a034",
+      "source": "inglorious.dev",
+      "sourceType": "well-known",
+      "sourceUrl": "https://inglorious.dev",
+      "wellKnownDigest": "sha256:c6686eb41ca584b0688f4cc1a8324a6acd404950790585f4a94b708c053b67f4"
+    },
+    "forge-best-practices": {
+      "computedHash": "fdfbf4e0a6a4b774d60f7fe2d7f8f3f41c65c50d5b7dd549c3e19855da7f5260",
+      "source": "inglorious.dev",
+      "sourceType": "well-known",
+      "sourceUrl": "https://inglorious.dev",
+      "wellKnownDigest": "sha256:c29d824188cb3bdccc8933252418ab161a4ee1c0306794021721a3e2cb8b3f2e"
+    },
+    "store": {
+      "computedHash": "2444248171af9a907ec8de8cd8271d01c1afd35ca3737fd6ac2ae8613a8cbf29",
+      "source": "inglorious.dev",
+      "sourceType": "well-known",
+      "sourceUrl": "https://inglorious.dev",
+      "wellKnownDigest": "sha256:68803d364e790c31e39b6629be9aa9506f0ef4c26d04dd0bb7d9618c3200764a"
+    },
+    "utils": {
+      "computedHash": "d0acadec12fe46b1da4e93be859c994533e5f54573fe294f78ef2a44389fe70f",
+      "source": "inglorious.dev",
+      "sourceType": "well-known",
+      "sourceUrl": "https://inglorious.dev",
+      "wellKnownDigest": "sha256:e72518014a72f18ec75130984f59302a40610724f5d483472c65205003898f42"
+    }
+  },
+  "version": 2
+}
