@@ -310,6 +310,8 @@ export function createBattlefieldRenderer() {
       const fade = Math.min(1, left / 1.2)
       ctx.strokeStyle = COLONY_COLORS[p.speciesId]
       ctx.lineWidth = p.mode === "repel" ? 1.6 : 1.2
+      // Repel rings are dashed so the two modes read apart even in a still frame.
+      ctx.setLineDash(p.mode === "repel" ? [5, 5] : [])
       for (let k = 0; k < 3; k++) {
         const phase = (now * 0.7 + k / 3) % 1
         const t = p.mode === "attract" ? 1 - phase : phase
@@ -319,6 +321,7 @@ export function createBattlefieldRenderer() {
         ctx.arc(p.position.x, -p.position.y, 4 + t * p.radius, 0, TAU)
         ctx.stroke()
       }
+      ctx.setLineDash([])
       ctx.globalAlpha = fade
       ctx.fillStyle = COLONY_COLORS[p.speciesId]
       ctx.beginPath()

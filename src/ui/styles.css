@@ -810,6 +810,14 @@ kbd {
   }
 }
 
+/* Desktop: the HUD overlays the 4:3 arena, so cap its width by the viewport height too
+   (72 + 24 px vertical padding, 2 x 16 px horizontal) and nothing falls below the fold. */
+@media (min-width: 861px) {
+  main {
+    width: min(1180px, 100%, calc((100vh - 96px) * 4 / 3 + 32px));
+  }
+}
+
 /* ---------- small screens: HUD flows below the arena ---------- */
 @media (max-width: 860px) {
   main {
