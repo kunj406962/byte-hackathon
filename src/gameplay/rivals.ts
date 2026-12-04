@@ -1,30 +1,21 @@
-import { SPECIES_IDS } from "../core/constants"
-import { ARENA } from "../core/constants"
-import type { Point, SpeciesId } from "../core/types"
+import { SPECIES_IDS, TUNING } from "../core/constants"
+import { phenotype } from "../core/genetics"
+import type { AbilityId, Point, WorldState } from "../core/types"
 import {
   abilityBlockedReason,
   applyGameplayAction,
-  isInsideArena,
   now,
   openOffer,
 } from "./actions"
-import type { GameplayWorld } from "./state"
-import { RIVAL_PROFILES } from "./tuning"
+import { ensureGameplay } from "./state"
+import { ABILITIES, RIVAL_PROFILES } from "./tuning"
+
+const THREAT_RANGE = 140
+const HUNT_RANGE = 180
+const HUNGRY_SHARE = 0.4
+const MITOSIS_SHARE = 0.6
 
 const dist2 = (a: Point, b: Point) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2
-const clamp = (p: Point): Point => ({
-  x: Math.max(0, Math.min(ARENA.width, p.x)),
-  y: Math.max(0, Math.min(ARENA.height, p.y)),
-})
-
-function centroid(points: Point[]): Point | null {
-  if (points.length === 0) return null
-  const sum = points.reduce((s, p) => ({ x: s.x + p.x, y: s.y + p.y }), {
-    x: 0,
-    y: 0,
-  })
-  return { x: sum.x / points.length, y: sum.y / points.length }
-}
 
 function nearest<T extends { position: Point }>(
   from: Point,
@@ -42,11 +33,43 @@ function nearest<T extends { position: Point }>(
   return best
 }
 
-function think(world: GameplayWorld, id: "rival-a" | "rival-b") {
+/** Deterministic, cheap tactics through the same validated commands, costs and cooldowns as the player. */
+function think(world: WorldState, id: "rival-a" | "rival-b") {
   const profile = RIVAL_PROFILES[id]
-  const dna = () => world.species[id].dna
+  const own = world.organisms.filter((o) => o.speciesId === id)
+  if (own.length === 0) return
+  const affordable = (ability: AbilityId) =>
+    world.species[id].dna >= ABILITIES[ability].dnaCost + profile.dnaReserve &&
+    abilityBlockedReason(world, id, ability) === null
+  const use = (abilityId: AbilityId, position?: Point) =>
+    applyGameplayAction(world, {
+      type: "ACTIVATE_ABILITY",
+      speciesId: id,
+      abilityId,
+      position,
+    }).ok
 
-  // 1) Directed evolution: resolve an open offer, or open one when affordable beyond the reserve.
+  // Situation: colony centre, energy reserves, nearest enemy and relative strength.
+  const home = {
+    x: own.reduce((s, o) => s + o.position.x, 0) / own.length,
+    y: own.reduce((s, o) => s + o.position.y, 0) / own.length,
+  }
+  const energyShare =
+    own.reduce((s, o) => s + o.energy / phenotype(o.genome).maxEnergy, 0) /
+    own.length
+  const hungry = energyShare < HUNGRY_SHARE
+  const enemy = nearest(
+    home,
+    world.organisms.filter((o) => o.speciesId !== id),
+  )
+  const enemyCount = enemy
+    ? world.organisms.filter((o) => o.speciesId === enemy.speciesId).length
+    : 0
+  const strongEnough = own.length >= enemyCount * 0.7
+  const enemyNear = (range: number) =>
+    enemy !== null && dist2(home, enemy.position) < range ** 2
+
+  // 1) Directed evolution: resolve an open offer toward the profile's preferred genes.
   const offer = openOffer(world, id)
   if (offer) {
     const score = (c: (typeof offer.choices)[number]) =>
@@ -54,7 +77,7 @@ function think(world: GameplayWorld, id: "rival-a" | "rival-b") {
         (s, [gene, v]) =>
           s +
           (profile.geneWeights[gene as keyof typeof profile.geneWeights] ?? 0) *
-            v,
+            (v ?? 0),
         0,
       )
     const best = [...offer.choices].sort((a, b) => score(b) - score(a))[0]
@@ -64,66 +87,58 @@ function think(world: GameplayWorld, id: "rival-a" | "rival-b") {
         speciesId: id,
         mutationId: best.id,
       })
-  } else if (
-    dna() >= 8 + profile.dnaReserve &&
-    abilityBlockedReason(world, id, "directed-evolution") === null
-  ) {
-    applyGameplayAction(world, {
-      type: "ACTIVATE_ABILITY",
-      speciesId: id,
-      abilityId: "directed-evolution",
-    })
   }
 
-  // 2) Bloodlust for aggressive styles.
-  if (
-    profile.usesBloodlust &&
-    dna() >= 5 + profile.dnaReserve &&
-    abilityBlockedReason(world, id, "bloodlust") === null
-  ) {
-    applyGameplayAction(world, {
-      type: "ACTIVATE_ABILITY",
-      speciesId: id,
-      abilityId: "bloodlust",
-    })
+  // 2) At most one ability per decision, so rivals never spam.
+  if (profile.style === "hunter") {
+    if (
+      !hungry &&
+      strongEnough &&
+      enemyNear(HUNT_RANGE) &&
+      affordable("bloodlust")
+    )
+      use("bloodlust")
+    else if (!offer && affordable("directed-evolution"))
+      use("directed-evolution")
+  } else {
+    if (enemyNear(THREAT_RANGE) && affordable("toxic-bloom"))
+      use("toxic-bloom", enemy!.position)
+    else if (
+      energyShare >= MITOSIS_SHARE &&
+      own.length < TUNING.speciesLimit &&
+      affordable("mitosis")
+    )
+      use("mitosis")
+    else if (!offer && affordable("directed-evolution"))
+      use("directed-evolution")
   }
 
-  // 3) Pheromone, using the same action (and cooldown) as the human.
-  const own = world.organisms.filter((o) => o.speciesId === id)
-  const home = centroid(own.map((o) => o.position))
-  if (!home) return
-  const enemies = world.organisms.filter((o) => o.speciesId !== id)
-  const enemy = nearest(home, enemies)
-
+  // 3) Pheromone: food when hungry or outmatched, otherwise hunt or avoid by style.
   let target: Point | null = null
   let mode: "attract" | "repel" = "attract"
-  if (profile.style === "hunter") {
-    target = enemy?.position ?? null
-  } else if (enemy && dist2(home, enemy.position) < 140 ** 2) {
-    target = enemy.position
+  const food = nearest(home, world.nutrients)?.position ?? null
+  if (hungry || (profile.style === "hunter" && !strongEnough)) target = food
+  else if (profile.style === "hunter") target = enemy?.position ?? food
+  else if (enemyNear(THREAT_RANGE)) {
+    target = enemy!.position
     mode = "repel"
-  } else {
-    target = nearest(home, world.nutrients)?.position ?? null
-  }
+  } else target = food
   if (!target) return
-  const position = clamp(target)
-  if (!isInsideArena(position)) return
   applyGameplayAction(world, {
     type: "PLACE_PHEROMONE",
     speciesId: id,
-    position,
+    position: { x: target.x, y: target.y },
     mode,
   })
 }
 
-export function runRivals(world: GameplayWorld): void {
+export function runRivals(world: WorldState): void {
+  const { gameplay } = ensureGameplay(world)
   const t = now(world)
   for (const id of SPECIES_IDS) {
     if (id === "player" || world.species[id].controller !== "ai") continue
-    if (t < world.gameplay.rivalNextActAt[id]) continue
-    world.gameplay.rivalNextActAt[id] = t + RIVAL_PROFILES[id].thinkSeconds
+    if (t < gameplay.rivalNextActAt[id]) continue
+    gameplay.rivalNextActAt[id] = t + RIVAL_PROFILES[id].thinkSeconds
     think(world, id)
   }
 }
-
-export type { SpeciesId }

@@ -29,6 +29,11 @@ export function bindPlayerInput({
   getOfferChoiceIds,
   speciesId = "player",
 }: PlayerInputOptions) {
+  // Toxic bloom targets wherever the pointer last was over the arena.
+  let pointer: Point = { x: ARENA.width / 2, y: ARENA.height / 2 }
+  const onMouseMove = (event: MouseEvent) => {
+    pointer = pointerToArena(canvas, event)
+  }
   const onMouseDown = (event: MouseEvent) => {
     if (event.button !== 0 && event.button !== 2) return
     dispatch({
@@ -53,15 +58,26 @@ export function bindPlayerInput({
         speciesId,
         abilityId: "directed-evolution",
       })
+    else if (key === "e")
+      dispatch({ type: "ACTIVATE_ABILITY", speciesId, abilityId: "mitosis" })
+    else if (key === "t")
+      dispatch({
+        type: "ACTIVATE_ABILITY",
+        speciesId,
+        abilityId: "toxic-bloom",
+        position: pointer,
+      })
     else if (key >= "1" && key <= "9") {
       const id = getOfferChoiceIds?.()[Number(key) - 1]
       if (id) dispatch({ type: "SELECT_MUTATION", speciesId, mutationId: id })
     }
   }
+  canvas.addEventListener("mousemove", onMouseMove)
   canvas.addEventListener("mousedown", onMouseDown)
   canvas.addEventListener("contextmenu", onContextMenu)
   window.addEventListener("keydown", onKeyDown)
   return () => {
+    canvas.removeEventListener("mousemove", onMouseMove)
     canvas.removeEventListener("mousedown", onMouseDown)
     canvas.removeEventListener("contextmenu", onContextMenu)
     window.removeEventListener("keydown", onKeyDown)

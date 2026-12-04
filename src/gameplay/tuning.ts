@@ -4,6 +4,7 @@ import type { MutationChoice } from "./state"
 
 export const DNA_PER_FEED = 1
 
+/** Authoritative pheromone rules; gameplay passes radius and duration to core's placePheromone. */
 export const PHEROMONE = {
   radius: 90,
   durationSeconds: 4,
@@ -15,8 +16,8 @@ export const BLOODLUST = {
   dnaCost: 5,
   cooldownSeconds: 25,
   durationSeconds: 8,
-  damageMultiplier: 1.5,
-  energyCostMultiplier: 1.5,
+  /** Core effect strength: damage and attack cost x(1 + strength), speed +15% x strength. */
+  strength: 0.5,
 } as const
 
 export const DIRECTED_EVOLUTION = {
@@ -25,10 +26,26 @@ export const DIRECTED_EVOLUTION = {
   offerSeconds: 10,
   choiceCount: 3,
   maxGeneShift: 30,
+  /** Gene points each newborn moves toward the chosen target (converges, never compounds). */
+  stepPerBirth: 10,
 } as const
 
-/** Required abilities only; mitosis / toxic-bloom are stretch and rejected as not-implemented. */
-export const ABILITIES: Partial<Record<AbilityId, Ability>> = {
+export const MITOSIS = {
+  dnaCost: 10,
+  cooldownSeconds: 30,
+} as const
+
+export const TOXIC_BLOOM = {
+  dnaCost: 8,
+  cooldownSeconds: 20,
+  durationSeconds: 6,
+  radius: 80,
+  /** Health damage per second to rival organisms inside the zone. 10 killed nobody (regen + ~105 hp);
+   * 30 killed ~2.8 rivals per cast over 6 seeds. */
+  strength: 30,
+} as const
+
+export const ABILITIES: Record<AbilityId, Ability> = {
   bloodlust: {
     id: "bloodlust",
     dnaCost: BLOODLUST.dnaCost,
@@ -39,33 +56,44 @@ export const ABILITIES: Partial<Record<AbilityId, Ability>> = {
     dnaCost: DIRECTED_EVOLUTION.dnaCost,
     cooldownSeconds: DIRECTED_EVOLUTION.cooldownSeconds,
   },
+  mitosis: {
+    id: "mitosis",
+    dnaCost: MITOSIS.dnaCost,
+    cooldownSeconds: MITOSIS.cooldownSeconds,
+  },
+  "toxic-bloom": {
+    id: "toxic-bloom",
+    dnaCost: TOXIC_BLOOM.dnaCost,
+    cooldownSeconds: TOXIC_BLOOM.cooldownSeconds,
+  },
 }
 
+/** Every delta is zero-sum, so a choice redistributes points instead of creating them. */
 export const MUTATION_POOL: readonly MutationChoice[] = [
   {
     id: "predator",
-    label: "Predator: +8 aggression, -4 metabolism",
-    delta: { aggression: 8, metabolism: -4 },
+    label: "Predator: +8 aggression, -8 metabolism",
+    delta: { aggression: 8, metabolism: -8 },
   },
   {
     id: "sprinter",
-    label: "Sprinter: +8 mobility, -4 metabolism",
-    delta: { mobility: 8, metabolism: -4 },
+    label: "Sprinter: +8 mobility, -8 metabolism",
+    delta: { mobility: 8, metabolism: -8 },
   },
   {
     id: "efficient",
-    label: "Efficient: +8 metabolism, -4 mobility",
-    delta: { metabolism: 8, mobility: -4 },
+    label: "Efficient: +8 metabolism, -8 mobility",
+    delta: { metabolism: 8, mobility: -8 },
   },
   {
     id: "prolific",
-    label: "Prolific: +8 reproduction, -4 aggression",
-    delta: { reproduction: 8, aggression: -4 },
+    label: "Prolific: +8 reproduction, -8 aggression",
+    delta: { reproduction: 8, aggression: -8 },
   },
   {
     id: "glass-cannon",
-    label: "Glass cannon: +12 aggression, -6 reproduction",
-    delta: { aggression: 12, reproduction: -6 },
+    label: "Glass cannon: +12 aggression, -12 reproduction",
+    delta: { aggression: 12, reproduction: -12 },
   },
 ]
 
@@ -74,14 +102,12 @@ export const RIVAL_PROFILES = {
     style: "hunter",
     thinkSeconds: 3.5,
     dnaReserve: 0,
-    usesBloodlust: true,
     geneWeights: { aggression: 3, mobility: 1, metabolism: 0, reproduction: 0 },
   },
   "rival-b": {
     style: "forager",
     thinkSeconds: 4.5,
     dnaReserve: 6,
-    usesBloodlust: false,
     geneWeights: { aggression: 0, mobility: 0, metabolism: 2, reproduction: 3 },
   },
 } as const
