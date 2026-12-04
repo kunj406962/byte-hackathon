@@ -3,87 +3,193 @@ import { createRng } from "@inglorious/utils/math/rng.js"
 import {
   ARENA,
   BASE_GENOME,
+  GENES,
   SPECIES_IDS,
   STARTING_POPULATION,
+  TUNING,
 } from "./constants"
+import { phenotype, type Rng, SPECIES_PRESETS } from "./genetics"
 import type {
   Genome,
+  Organism,
+  Point,
   Population,
-  Species,
+  SpeciesCounters,
+  SpeciesId,
   WorldSnapshot,
   WorldState,
 } from "./types"
 
 const PREVIEW_SEED = 1
-const NUTRIENT_COUNT = 42
-const NUTRIENT_MARGIN = 18
-const NUTRIENT_ENERGY = 15
-const SPAWN_SPREAD = 72
-const STARTING_ENERGY = 60
-const STARTING_HEALTH = 100
-const SPAWNS = {
-  player: { x: 190, y: 300 },
-  "rival-a": { x: 590, y: 425 },
-  "rival-b": { x: 590, y: 175 },
+const SPAWN_RADIUS = 200
+// Equilateral triangle around the centre: every colony is equally far from the other two.
+const SPAWNS: Record<SpeciesId, Point> = {
+  player: { x: ARENA.width / 2 - SPAWN_RADIUS, y: ARENA.height / 2 },
+  "rival-a": {
+    x: ARENA.width / 2 + SPAWN_RADIUS / 2,
+    y: ARENA.height / 2 + (SPAWN_RADIUS * Math.sqrt(3)) / 2,
+  },
+  "rival-b": {
+    x: ARENA.width / 2 + SPAWN_RADIUS / 2,
+    y: ARENA.height / 2 - (SPAWN_RADIUS * Math.sqrt(3)) / 2,
+  },
 }
 
-export function createMockWorld(
+const emptyCounters = (): SpeciesCounters => ({
+  feeds: 0,
+  energyEaten: 0,
+  births: 0,
+  kills: 0,
+  deaths: 0,
+  starvations: 0,
+})
+
+/** A fresh, deterministic match in the setup phase. Rivals default to the predator and survivor presets. */
+export function createWorld(
   seed = PREVIEW_SEED,
   genome: Readonly<Genome> = BASE_GENOME,
+  rivals: Record<"rival-a" | "rival-b", Genome> = {
+    "rival-a": SPECIES_PRESETS.predator,
+    "rival-b": SPECIES_PRESETS.survivor,
+  },
 ): WorldState {
-  const { random } = createRng(seed)
-  const species = {
-    player: {
-      id: "player",
-      name: "Player",
-      controller: "human",
-      genome: { ...genome },
-      dna: 0,
-    },
-    "rival-a": {
-      id: "rival-a",
-      name: "Coral",
-      controller: "ai",
-      genome: { ...BASE_GENOME },
-      dna: 0,
-    },
-    "rival-b": {
-      id: "rival-b",
-      name: "Violet",
-      controller: "ai",
-      genome: { ...BASE_GENOME },
-      dna: 0,
-    },
-  } satisfies WorldState["species"]
-
-  return {
+  const rng = createRng(seed)
+  const world: WorldState = {
     seed,
-    species,
-    match: { phase: "setup", elapsedSeconds: 0 },
-    organisms: Object.values(species).flatMap((colony: Species) =>
-      Array.from({ length: STARTING_POPULATION }, (_, index) => ({
-        id: `${colony.id}-${index}`,
-        speciesId: colony.id,
-        position: {
-          x: SPAWNS[colony.id].x + random(-SPAWN_SPREAD, SPAWN_SPREAD),
-          y: SPAWNS[colony.id].y + random(-SPAWN_SPREAD, SPAWN_SPREAD),
-        },
-        genome: { ...colony.genome },
-        energy: STARTING_ENERGY,
-        health: STARTING_HEALTH,
-        generation: 0,
-      })),
-    ),
-    nutrients: Array.from({ length: NUTRIENT_COUNT }, (_, index) => ({
-      id: `nutrient-${index}`,
-      energy: NUTRIENT_ENERGY,
-      position: {
-        x: random(NUTRIENT_MARGIN, ARENA.width - NUTRIENT_MARGIN),
-        y: random(NUTRIENT_MARGIN, ARENA.height - NUTRIENT_MARGIN),
+    species: {
+      player: {
+        id: "player",
+        name: "Player",
+        controller: "human",
+        genome: { ...genome },
+        dna: 0,
       },
-    })),
+      "rival-a": {
+        id: "rival-a",
+        name: "Coral",
+        controller: "ai",
+        genome: { ...rivals["rival-a"] },
+        dna: 0,
+      },
+      "rival-b": {
+        id: "rival-b",
+        name: "Violet",
+        controller: "ai",
+        genome: { ...rivals["rival-b"] },
+        dna: 0,
+      },
+    },
+    match: { phase: "setup", elapsedSeconds: 0 },
+    organisms: [],
+    nutrients: [],
     pheromones: [],
-    environmentalEvents: [],
+    effects: [],
+    counters: {
+      player: emptyCounters(),
+      "rival-a": emptyCounters(),
+      "rival-b": emptyCounters(),
+    },
+    events: [],
+    rngState: [],
+    tick: 0,
+    time: 0,
+    accumulator: 0,
+    nextId: 0,
+    nutrientBudget: 0,
+  }
+  for (const speciesId of SPECIES_IDS) {
+    for (let index = 0; index < STARTING_POPULATION; index++) {
+      const angle = rng.random() * Math.PI * 2
+      const distance = Math.sqrt(rng.random()) * TUNING.spawnSpread
+      const organism = spawnOrganism(
+        world,
+        speciesId,
+        {
+          x: SPAWNS[speciesId].x + Math.cos(angle) * distance,
+          y: SPAWNS[speciesId].y + Math.sin(angle) * distance,
+        },
+        { ...world.species[speciesId].genome },
+        0,
+        null,
+        rng,
+      )
+      organism.energy =
+        phenotype(organism.genome).maxEnergy * TUNING.energy.startShare
+    }
+  }
+  for (let index = 0; index < TUNING.nutrient.start; index++)
+    spawnNutrient(world, rng)
+  world.rngState = rng.getState()
+  return world
+}
+
+/** Kept for rendering and HUD development against offline data. */
+export const createMockWorld = createWorld
+
+export function spawnOrganism(
+  world: WorldState,
+  speciesId: SpeciesId,
+  position: Point,
+  genome: Genome,
+  generation: number,
+  parentId: string | null,
+  rng: Rng,
+) {
+  const seq = world.nextId++
+  const traits = phenotype(genome)
+  const organism: Organism = {
+    id: `o${seq}`,
+    seq,
+    speciesId,
+    position: clampToArena(position),
+    velocity: { x: 0, y: 0 },
+    heading: rng.random() * Math.PI * 2,
+    genome,
+    energy: 0,
+    health: traits.maxHealth,
+    generation,
+    parentId,
+    attackCooldown: 0,
+    reproduceCooldown: traits.reproCooldown * (0.5 + rng.random() * 0.5),
+    behavior: "explore",
+    targetId: null,
+    flock: { x: 0, y: 0 },
+    align: { x: 0, y: 0 },
+    kills: 0,
+    killerId: null,
+    lastHarm: "starvation",
+  }
+  world.organisms.push(organism)
+  return organism
+}
+
+export function spawnNutrient(
+  world: WorldState,
+  rng: Rng,
+  near?: Point,
+  radius = 0,
+) {
+  const { margin, energy } = TUNING.nutrient
+  const position = near
+    ? {
+        x: near.x + rng.randomBinomial() * radius,
+        y: near.y + rng.randomBinomial() * radius,
+      }
+    : {
+        x: margin + rng.random() * (ARENA.width - 2 * margin),
+        y: margin + rng.random() * (ARENA.height - 2 * margin),
+      }
+  world.nutrients.push({
+    id: `n${world.nextId++}`,
+    position: clampToArena(position, margin),
+    energy,
+  })
+}
+
+export function clampToArena({ x, y }: Point, margin = TUNING.radius): Point {
+  return {
+    x: Math.min(Math.max(x, margin), ARENA.width - margin),
+    y: Math.min(Math.max(y, margin), ARENA.height - margin),
   }
 }
 
@@ -96,4 +202,27 @@ export function countPopulation(world: WorldSnapshot): Population {
 export function findLeaders(population: Population) {
   const max = Math.max(...Object.values(population))
   return max === 0 ? [] : SPECIES_IDS.filter((id) => population[id] === max)
+}
+
+/** Per-species population, biomass, mean genome and deepest generation for HUD charts. */
+export function speciesStats(world: WorldSnapshot) {
+  const stats = {} as Record<
+    SpeciesId,
+    { count: number; biomass: number; genome: Genome; maxGeneration: number }
+  >
+  for (const id of SPECIES_IDS) {
+    const members = world.organisms.filter((o) => o.speciesId === id)
+    const genome = {} as Genome
+    for (const gene of GENES)
+      genome[gene] = members.length
+        ? members.reduce((sum, o) => sum + o.genome[gene], 0) / members.length
+        : 0
+    stats[id] = {
+      count: members.length,
+      biomass: members.reduce((sum, o) => sum + o.energy + o.health, 0),
+      genome,
+      maxGeneration: members.reduce((max, o) => Math.max(max, o.generation), 0),
+    }
+  }
+  return stats
 }
