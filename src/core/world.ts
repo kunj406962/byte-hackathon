@@ -1,5 +1,6 @@
 import { createRng } from "@inglorious/utils/math/rng.js"
 
+import { createGameplayState } from "../gameplay/state"
 import {
   ARENA,
   BASE_GENOME,
@@ -98,6 +99,7 @@ export function createWorld(
     accumulator: 0,
     nextId: 0,
     nutrientBudget: 0,
+    gameplay: createGameplayState(),
   }
   for (const speciesId of SPECIES_IDS) {
     for (let index = 0; index < STARTING_POPULATION; index++) {

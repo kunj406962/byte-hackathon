@@ -239,7 +239,8 @@ function decide(world: WorldState, o: Organism, bloodlust: number) {
     (p) =>
       p.speciesId === o.speciesId &&
       p.mode === "attract" &&
-      dist2(o.position, p.position) < (p.radius * 2) ** 2,
+      dist2(o.position, p.position) <
+        Math.max(p.radius * 2, TUNING.pheromone.recruit) ** 2,
   )
 
   // Utility AI: highest score wins.

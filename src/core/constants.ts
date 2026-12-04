@@ -91,7 +91,8 @@ export const TUNING = {
     wanderTurn: 9,
     edge: 30,
   },
-  pheromone: { radius: 120, seconds: 8 },
+  // recruit: how far an attract marker is smelled, so a click away from the swarm still rallies it.
+  pheromone: { radius: 120, seconds: 8, recruit: 320 },
   mitosisMinShare: 0.45,
   // Swarm tactics: fleeing organisms pull toward friends; friends mob enemies near the group.
   swarm: { retreatToGroup: 1.2, mobAllies: 2 },
