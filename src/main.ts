@@ -5,6 +5,7 @@ import { Engine } from "@inglorious/engine/core/engine.js"
 import { ARENA } from "./core/constants"
 import { createSimulationConfig, readWorld } from "./core/engine"
 import { dispatchPlayerAction } from "./gameplay/controls"
+import { bindPlayerInput } from "./gameplay/input"
 import { createBattlefield } from "./rendering/battlefield"
 import { createHud } from "./ui/hud"
 
@@ -27,4 +28,12 @@ const engine = new Engine(
 )
 
 await engine.init()
+const unbindInput = bindPlayerInput({
+  canvas,
+  dispatch: (action) => dispatchPlayerAction(engine, action),
+})
+import.meta.hot?.dispose(() => {
+  unbindInput()
+  engine.stop()
+})
 engine.start()
