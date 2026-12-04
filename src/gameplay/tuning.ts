@@ -2,7 +2,9 @@
 import type { Ability, AbilityId, Genome } from "../core/types"
 import type { MutationChoice } from "./state"
 
-export const DNA_PER_FEED = 1
+/** One DNA per this many feeds. At 1 per feed income was ~360/min against 5-8 costs; at 6 a balanced
+ * strain earns ~30/min and a colonizer ~12/min (measured, 4 seeds x 90 s), so abilities are choices. */
+export const FEEDS_PER_DNA = 6
 
 /** Authoritative pheromone rules; gameplay passes radius and duration to core's placePheromone. */
 export const PHEROMONE = {
@@ -12,12 +14,14 @@ export const PHEROMONE = {
   maxPerSpecies: 3,
 } as const
 
+/** Measured (6 seeds x 90 s, recast when affordable): 0.5 / 8 s / 5 DNA gave 70 player kills vs 17
+ * without (4x). 0.3 / 6 s / 8 DNA gives 33 (~2x) and costs most of the DNA income if spammed. */
 export const BLOODLUST = {
-  dnaCost: 5,
+  dnaCost: 8,
   cooldownSeconds: 25,
-  durationSeconds: 8,
+  durationSeconds: 6,
   /** Core effect strength: damage and attack cost x(1 + strength), speed +15% x strength. */
-  strength: 0.5,
+  strength: 0.3,
 } as const
 
 export const DIRECTED_EVOLUTION = {

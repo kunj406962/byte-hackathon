@@ -15,8 +15,8 @@ import {
   awardFeedDna,
   BLOODLUST,
   DIRECTED_EVOLUTION,
-  DNA_PER_FEED,
   ensureGameplay,
+  FEEDS_PER_DNA,
   getGameplayView,
   getModifiers,
   grantFeedDna,
@@ -60,20 +60,30 @@ const gameplay = (world: WorldState) =>
     .gameplay
 
 describe("DNA economy", () => {
-  it("awards one DNA per feed event and nothing outside a running match", () => {
+  it("turns every FEEDS_PER_DNA feed events into one DNA, and nothing outside a running match", () => {
     const world = running(1, 0)
+    const feed = (speciesId: "player" | "rival-a", n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        type: "feed" as const,
+        organismId: `${speciesId}-${i}`,
+        speciesId,
+        nutrientId: `n${i}`,
+      }))
     world.events = [
-      { type: "feed", organismId: "a", speciesId: "player", nutrientId: "n1" },
-      { type: "feed", organismId: "b", speciesId: "player", nutrientId: "n2" },
-      { type: "feed", organismId: "c", speciesId: "rival-a", nutrientId: "n3" },
+      ...feed("player", 2 * FEEDS_PER_DNA + 1),
+      ...feed("rival-a", FEEDS_PER_DNA - 1),
       { type: "birth", organismId: "d", speciesId: "player", parentId: "a" },
     ]
     awardFeedDna(world)
-    expect(world.species.player.dna).toBe(2 * DNA_PER_FEED)
-    expect(world.species["rival-a"].dna).toBe(DNA_PER_FEED)
+    expect(world.species.player.dna).toBe(2)
+    expect(world.species["rival-a"].dna).toBe(0)
+    expect(gameplay(world).feedProgress).toMatchObject({
+      player: 1,
+      "rival-a": FEEDS_PER_DNA - 1,
+    })
     world.match = { phase: "setup", elapsedSeconds: 0 }
-    grantFeedDna(world, "player")
-    expect(world.species.player.dna).toBe(2 * DNA_PER_FEED)
+    for (let i = 0; i < FEEDS_PER_DNA; i++) grantFeedDna(world, "player")
+    expect(world.species.player.dna).toBe(2)
   })
 
   it("rejected commands never spend DNA", () => {
@@ -104,12 +114,14 @@ describe("DNA economy", () => {
     const world = running(1, BLOODLUST.dnaCost)
     const view = getGameplayView(world, "player")
     expect(view.dna).toBe(BLOODLUST.dnaCost)
-    expect(view.abilities.map((a) => [a.id, a.available])).toEqual([
-      ["bloodlust", true],
-      ["directed-evolution", false],
-      ["mitosis", false],
-      ["toxic-bloom", false],
-    ])
+    // Available exactly when affordable (nothing is cooling down yet).
+    for (const a of view.abilities)
+      expect(a.available, a.id).toBe(
+        ABILITIES[a.id].dnaCost <= BLOODLUST.dnaCost,
+      )
+    expect(view.abilities.find((a) => a.id === "bloodlust")!.available).toBe(
+      true,
+    )
   })
 })
 
@@ -339,8 +351,10 @@ describe("rival AI", () => {
     const dnaSeen: number[] = []
     for (let t = 10; t < 10 + seconds; t += 0.5) {
       at(world, t)
-      grantFeedDna(world, "rival-a")
-      grantFeedDna(world, "rival-b")
+      for (let i = 0; i < FEEDS_PER_DNA; i++) {
+        grantFeedDna(world, "rival-a")
+        grantFeedDna(world, "rival-b")
+      }
       tickGameplay(world)
       dnaSeen.push(world.species["rival-a"].dna, world.species["rival-b"].dna)
       for (const p of world.pheromones) {
@@ -412,8 +426,10 @@ describe("integrated engine", () => {
       entities: { listener: { type: "Listener" } },
     })
     engine.update(0.5)
-    const dnaBefore = readWorld(engine.getState()).species.player.dna
-    const feedsBefore = readWorld(engine.getState()).counters.player.feeds
+    const start = readWorld(engine.getState())
+    const dnaBefore = start.species.player.dna
+    const feedsBefore = start.counters.player.feeds
+    const progressBefore = start.gameplay!.feedProgress.player
     // Same frame: duplicate mitosis must be refused by the cooldown, bloodlust charged once.
     dispatchPlayerAction(engine, ability("mitosis"))
     dispatchPlayerAction(engine, ability("mitosis"))
@@ -437,7 +453,10 @@ describe("integrated engine", () => {
       dnaBefore -
         ABILITIES.mitosis.dnaCost -
         BLOODLUST.dnaCost +
-        (after.counters.player.feeds - feedsBefore) * DNA_PER_FEED,
+        Math.floor(
+          (progressBefore + after.counters.player.feeds - feedsBefore) /
+            FEEDS_PER_DNA,
+        ),
     )
     // Bloodlust has expired after 10 s; no duplicate ever existed.
     expect(lust(after)).toHaveLength(0)

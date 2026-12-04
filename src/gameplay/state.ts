@@ -25,6 +25,8 @@ export interface GameplayState {
   /** Cumulative directed-evolution shift; newborns are steered toward species genome + shift. */
   offspringModifier: Record<SpeciesId, Genome>
   rivalNextActAt: Record<SpeciesId, number>
+  /** Feeds counted toward the next DNA point (always below FEEDS_PER_DNA). */
+  feedProgress: Record<SpeciesId, number>
   /** Monotonic counter for seeded choices. */
   counter: number
 }
@@ -49,6 +51,7 @@ export function createGameplayState(): GameplayState {
       reproduction: 0,
     })),
     rivalNextActAt: perSpecies(() => 2),
+    feedProgress: perSpecies(() => 0),
     counter: 0,
   }
 }
