@@ -17,6 +17,7 @@ import {
 import { PLAYER_ACTION_EVENT } from "@/core/events"
 import { countPopulation, createMockWorld, findLeaders } from "@/core/world"
 import { dispatchPlayerAction } from "@/gameplay/controls"
+import * as gameplayTuning from "@/gameplay/tuning"
 
 describe("SWARM simulation", () => {
   it("creates a repeatable arena with unique IDs, three colonies and bounded spawns", () => {
@@ -240,19 +241,25 @@ describe("gameplay wiring", () => {
     }
     expect(fed).toBeGreaterThan(0)
     expect(state(engine).counters.player.feeds).toBe(fed)
-    // The player issues no actions, so every feed is still in the bank.
-    expect(state(engine).species.player.dna).toBe(fed)
+    // The player issues no actions, so every feed is still in the bank (gameplay sets the rate).
+    const feedsPerDna =
+      (gameplayTuning as Record<string, unknown>).FEEDS_PER_DNA ?? 1
+    expect(state(engine).species.player.dna).toBe(
+      Math.floor(fed / (feedsPerDna as number)),
+    )
   })
 
   it("lets rival AI act through the same action pipeline", () => {
     const engine = runningEngine(4)
-    run(engine, 20)
-    const world = state(engine)
-    const rivalSignals = world.pheromones.filter(
-      (p) => p.speciesId !== "player",
-    )
-    expect(rivalSignals.length).toBeGreaterThan(0)
-    expect(world.gameplay.rivalNextActAt["rival-a"]).toBeGreaterThan(2)
+    // Markers expire after a few seconds, so record any rival marker seen during the run.
+    const rivalMarkers = new Set<string>()
+    for (let t = 0; t < 30; t += 0.25) {
+      engine.update(0.25)
+      for (const p of state(engine).pheromones)
+        if (p.speciesId !== "player") rivalMarkers.add(p.id)
+    }
+    expect(rivalMarkers.size).toBeGreaterThan(0)
+    expect(state(engine).gameplay.rivalNextActAt["rival-a"]).toBeGreaterThan(2)
   })
 
   it("replays a match with gameplay deterministically", () => {

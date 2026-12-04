@@ -16,7 +16,7 @@ import {
   ABILITIES,
   BLOODLUST,
   DIRECTED_EVOLUTION,
-  DNA_PER_FEED,
+  FEEDS_PER_DNA,
   MUTATION_POOL,
   PHEROMONE,
   TOXIC_BLOOM,
@@ -271,16 +271,17 @@ export function applyGameplayAction(
   }
 }
 
-export function grantFeedDna(
-  world: WorldState,
-  speciesId: SpeciesId,
-  amount = DNA_PER_FEED,
-): void {
-  if (!isRunning(world) || !isSpecies(speciesId) || !(amount > 0)) return
-  world.species[speciesId].dna += amount
+/** Counts one feed for a species; every FEEDS_PER_DNA feeds become one whole DNA point. */
+export function grantFeedDna(world: WorldState, speciesId: SpeciesId): void {
+  if (!isRunning(world) || !isSpecies(speciesId)) return
+  const progress = ensureGameplay(world).gameplay.feedProgress
+  progress[speciesId] += 1
+  if (progress[speciesId] < FEEDS_PER_DNA) return
+  progress[speciesId] -= FEEDS_PER_DNA
+  world.species[speciesId].dna += 1
 }
 
-/** Call once per engine update, after advanceWorld: one DNA award per feed event in world.events. */
+/** Call once per engine update, after advanceWorld: counts each feed event in world.events once. */
 export function awardFeedDna(world: WorldState): void {
   for (const event of world.events)
     if (event.type === "feed") grantFeedDna(world, event.speciesId)
