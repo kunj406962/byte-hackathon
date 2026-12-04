@@ -30,6 +30,10 @@ const engine = new Engine(
 await engine.init()
 const unbindInput = bindPlayerInput({
   canvas,
+  getOfferChoiceIds: () =>
+    readWorld(engine.getState()).gameplay.offers.player?.choices.map(
+      ({ id }) => id,
+    ) ?? [],
   dispatch: (action) => dispatchPlayerAction(engine, action),
 })
 import.meta.hot?.dispose(() => {

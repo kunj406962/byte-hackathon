@@ -3,15 +3,21 @@ import { Engine } from "@inglorious/engine/core/engine.js"
 import type { EntitiesState } from "@inglorious/store"
 
 import {
-  ARENA,
-  GENES,
-  GENOME_BUDGET,
-  MATCH_SECONDS,
-  SPECIES_IDS,
-} from "./constants"
+  applyGameplayAction,
+  awardFeedDna,
+  tickGameplay,
+} from "../gameplay/actions"
+import { ARENA, GENES, GENOME_BUDGET, MATCH_SECONDS } from "./constants"
+import type { PlayerAction } from "./events"
 import { SWARM_ID } from "./events"
-import { advanceWorld, placePheromone } from "./simulation"
-import type { Genome, MatchResult, WorldSnapshot, WorldState } from "./types"
+import { advanceWorld } from "./simulation"
+import type {
+  Genome,
+  MatchResult,
+  SimulationEvent,
+  WorldSnapshot,
+  WorldState,
+} from "./types"
 import { countPopulation, createWorld, findLeaders } from "./world"
 
 const MAX_SEED = 0xffff_ffff
@@ -42,8 +48,26 @@ export function changeWorld(
   entity.sim = new WorldBox(world)
 }
 
+const TACTICS = new Set([
+  "PLACE_PHEROMONE",
+  "ACTIVATE_ABILITY",
+  "SELECT_MUTATION",
+])
+
+/** Forge broadcasts for the DNA economy and effects: one notify per feed, birth and death. */
+function broadcast(
+  events: readonly SimulationEvent[],
+  notify: (type: string, payload: unknown) => void,
+) {
+  for (const { type, ...payload } of events) {
+    if (type === "feed") notify("organismFeed", payload)
+    if (type === "birth") notify("organismBirth", payload)
+    if (type === "death") notify("organismDeath", payload)
+  }
+}
+
 const swarmType = {
-  playerAction(entity, action: unknown) {
+  playerAction(entity, action: unknown, api) {
     if (typeof action !== "object" || action === null || !("type" in action))
       return
     const { world } = entity.sim
@@ -53,25 +77,15 @@ const swarmType = {
       return
     }
 
-    // shortcut: pheromones are free until gameplay adds DNA cost and cooldown checks.
-    if (action.type === "PLACE_PHEROMONE") {
+    // Gameplay validates eligibility, DNA and cooldowns, then drives core seams.
+    if (TACTICS.has(action.type as string)) {
       if (world.match.phase !== "running") return
-      const { speciesId, position, mode } = action as Record<string, unknown>
-      const point = position as { x?: unknown; y?: unknown } | null
-      if (!SPECIES_IDS.includes(speciesId as never)) return
-      if (mode !== "attract" && mode !== "repel") return
-      if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) return
+      const before = world.events.length
       changeWorld(entity, (next) =>
-        placePheromone(
-          next,
-          speciesId as never,
-          {
-            x: point?.x as number,
-            y: point?.y as number,
-          },
-          mode,
-        ),
+        applyGameplayAction(next, action as PlayerAction),
       )
+      // Events an action creates (Mitosis births) are broadcast here, once.
+      broadcast(entity.sim.world.events.slice(before), api.notify)
       return
     }
 
@@ -105,6 +119,9 @@ const swarmType = {
       advanceWorld(world, deltaSeconds)
       const elapsedSeconds = Math.min(world.time, MATCH_SECONDS)
       world.match = { phase: "running", elapsedSeconds }
+      // DNA once per authoritative feed event, then gameplay timers and rival AI on sim time.
+      awardFeedDna(world)
+      tickGameplay(world)
       const population = countPopulation(world)
       const living = Object.values(population).filter((count) => count > 0)
       if (living.length > 1 && elapsedSeconds < MATCH_SECONDS) return
@@ -118,13 +135,7 @@ const swarmType = {
       }
     })
 
-    // Forge broadcasts for the DNA economy and effects; one event per feed, birth and death.
-    for (const event of entity.sim.world.events) {
-      const { type, ...payload } = event
-      if (type === "feed") api.notify("organismFeed", payload)
-      if (type === "birth") api.notify("organismBirth", payload)
-      if (type === "death") api.notify("organismDeath", payload)
-    }
+    broadcast(entity.sim.world.events, api.notify)
   },
 } satisfies GameType<SwarmEntity>
 

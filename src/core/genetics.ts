@@ -47,10 +47,11 @@ export function phenotype(genome: Genome) {
   const e = genome.metabolism / 100
   const r = genome.reproduction / 100
   const costs = 1 - energy.efficiency * e
+  const body = TUNING.smallBody
   return {
     aggression: a,
     maxSpeed: 30 + 110 * m,
-    maxEnergy: energy.max + energy.maxMetabolism * e,
+    maxEnergy: (energy.max + energy.maxMetabolism * e) * (1 - body.store * r),
     maxHealth: Math.max(
       40,
       health.base + health.aggression * a + health.reproduction * r,
@@ -58,7 +59,9 @@ export function phenotype(genome: Genome) {
     damage: combat.damage + combat.damageAggression * a,
     attackCost: (combat.cost + combat.costAggression * a) * costs,
     basalBurn:
-      (energy.base + energy.aggression * a + energy.mobility * m) * costs,
+      (energy.base + energy.aggression * a + energy.mobility * m) *
+      costs *
+      (1 - body.upkeep * r),
     movePerPixel: energy.movePerPixel * (1 + m) * costs,
     reproThreshold: reproduction.threshold - reproduction.thresholdGene * r,
     reproCooldown: reproduction.cooldown - reproduction.cooldownGene * r,

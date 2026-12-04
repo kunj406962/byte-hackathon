@@ -109,6 +109,12 @@ describe("genetics", () => {
     const fertile = phenotype(colonizer)
     expect(fertile.reproThreshold).toBeLessThan(base.reproThreshold)
     expect(fertile.childHealthShare).toBeLessThan(base.childHealthShare)
+    // Small bodies: cheaper upkeep but a smaller energy store.
+    expect(fertile.maxEnergy).toBeLessThan(base.maxEnergy)
+    expect(fertile.basalBurn).toBeLessThan(
+      phenotype({ ...colonizer, reproduction: 0, metabolism: 70 }).basalBurn *
+        2,
+    )
   })
 })
 
@@ -118,7 +124,7 @@ describe("metabolism", () => {
     const wasteful = add(
       world,
       "player",
-      { ...passive, metabolism: 0, reproduction: 100 },
+      { ...passive, aggression: 50, metabolism: 0 },
       { x: 200, y: 300 },
     )
     const frugal = add(world, "rival-a", passive, { x: 600, y: 300 })
@@ -302,6 +308,61 @@ describe("combat", () => {
     ticks(world, 30)
     expect(owner.health).toBeCloseTo(ownerHealth, 9)
     expect(rival.health).toBeLessThan(phenotype(passive).maxHealth - 25)
+  })
+})
+
+describe("diet and swarm tactics", () => {
+  it("aggressive genomes digest plants poorly but corpses fully", () => {
+    const gain = (corpse: boolean) => {
+      const world = arena()
+      world.nutrients.push({
+        id: "food",
+        position: { x: 400, y: 300 },
+        energy: 15,
+        corpse,
+      })
+      const o = add(
+        world,
+        "player",
+        {
+          ...predator,
+          aggression: 80,
+          metabolism: 0,
+          mobility: 10,
+          reproduction: 10,
+        },
+        { x: 397, y: 300 },
+        20,
+      )
+      let before = 0
+      let eaten = 0
+      for (let i = 0; i < 30 && world.nutrients.length; i++) {
+        before = world.counters.player.energyEaten
+        advanceWorld(world, TUNING.tick)
+        eaten += world.counters.player.energyEaten - before
+      }
+      return { eaten, energy: o.energy }
+    }
+    const plant = gain(false)
+    const meat = gain(true)
+    expect(plant.eaten).toBeCloseTo(15, 9)
+    expect(meat.eaten).toBeCloseTo(15, 9)
+    const efficiency = 1 - TUNING.diet.plantPenalty * 0.8
+    expect(meat.energy - plant.energy).toBeCloseTo(15 * (1 - efficiency), 6)
+  })
+
+  it("mobs an enemy that threatens the group, not only the individual", () => {
+    const world = arena()
+    for (const p of [
+      { x: 300, y: 300 },
+      { x: 315, y: 300 },
+      { x: 300, y: 315 },
+    ])
+      add(world, "player", passive, p, 60)
+    const outsider = add(world, "player", passive, { x: 370, y: 300 }, 60)
+    add(world, "rival-a", passive, { x: 300, y: 350 }, 60)
+    ticks(world, 3)
+    expect(outsider.behavior).toBe("defend")
   })
 })
 

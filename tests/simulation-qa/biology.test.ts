@@ -242,12 +242,18 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("genetics across generations", () => {
 })
 
 describe.runIf(SIMULATION_STEP_AVAILABLE)("pheromones", () => {
-  const target = { x: 400, y: 520 }
+  let target = { x: 0, y: 0 }
   const distanceAfter = (mode?: "attract" | "repel") => {
     const { engine, world } = createMatch({
       seed: 9,
       prepare: (w) => void (w.nutrients = []),
     })
+    // 150 px beside the colony keeps the marker within recruit range for any spawn layout.
+    const colony = world().organisms.filter((o) => o.speciesId === "player")
+    target = {
+      x: colony.reduce((s, o) => s + o.position.x, 0) / colony.length + 150,
+      y: colony.reduce((s, o) => s + o.position.y, 0) / colony.length,
+    }
     if (mode)
       dispatchPlayerAction(engine, {
         type: "PLACE_PHEROMONE",

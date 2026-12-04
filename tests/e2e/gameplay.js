@@ -78,6 +78,53 @@ async (page) => {
   check(world.effects.every(effect => effect.kind !== "bloodlust" || effect.speciesId !== "player"),
     "Bloodlust persisted beyond its duration")
 
+  // Drive the actual offer selection and divide after the colony earns the three costs.
+  const { DIRECTED_EVOLUTION, MITOSIS, TOXIC_BLOOM } = await page.evaluate(async () => {
+    const { DIRECTED_EVOLUTION, MITOSIS, TOXIC_BLOOM } = await import("/src/gameplay/tuning.ts")
+    return { DIRECTED_EVOLUTION, MITOSIS, TOXIC_BLOOM }
+  })
+  const costs = DIRECTED_EVOLUTION.dnaCost + MITOSIS.dnaCost + TOXIC_BLOOM.dnaCost
+  for (let i = 0; i < 60 && world.species.player.dna < costs; i++) {
+    await page.clock.runFor(1000)
+    world = await read()
+  }
+  check(world.species.player.dna >= costs, "Natural feeding did not fund the ability journey")
+  await page.keyboard.press("r")
+  await page.clock.runFor(64)
+  const choice = (await read()).gameplay.offers.player?.choices[0]
+  check(choice, "R did not open evolution choices")
+  await page.keyboard.press("1")
+  await page.clock.runFor(64)
+  const selected = await read()
+  check(!selected.gameplay.offers.player && Object.entries(choice.delta).every(
+    ([gene, delta]) => selected.gameplay.offspringModifier.player[gene] === delta),
+    "First choice did not reach directed evolution")
+  await page.keyboard.press("e")
+  await page.clock.runFor(64)
+  world = await read()
+  const prior = new Set(selected.organisms.map(o => o.id))
+  const children = world.organisms.filter(o => o.speciesId === "player" && !prior.has(o.id))
+  check(children.length > 0 && world.counters.player.births > selected.counters.player.births,
+    "Mitosis did not produce living offspring")
+  const raisedGene = Object.keys(choice.delta).find(gene => choice.delta[gene] > 0)
+  check(children.every(o => Object.values(o.genome).reduce((a,b) => a+b, 0) === 100) &&
+    children.some(o => o.genome[raisedGene] > world.species.player.genome[raisedGene]),
+    "Directed offspring did not express the selected shift with a 100-point genome")
+
+  const rival = world.organisms.find(o => o.speciesId === "rival-a")
+  const bounds = await page.locator("canvas").boundingBox()
+  await page.mouse.move(bounds.x + rival.position.x / 800 * bounds.width,
+    bounds.y + (1 - rival.position.y / 600) * bounds.height)
+  await page.keyboard.press("t")
+  await page.clock.runFor(250)
+  world = await read()
+  check(world.organisms.some(o => o.speciesId !== "player" && o.lastHarm === "toxin" &&
+    o.health < (selected.organisms.find(before => before.id === o.id)?.health ?? 0)),
+    "Toxic bloom did not damage a living rival")
+  for (const id of ["rival-a", "rival-b"]) {
+    check(Object.keys(world.gameplay.cooldowns[id]).length > 0, "Inactive rival: " + id)
+  }
+
   await page.getByRole("button", { name: /^reset (preview|match)$/i }).click()
   await page.clock.runFor(64)
   world = await read()

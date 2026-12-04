@@ -39,6 +39,7 @@ function think(world: WorldState, id: "rival-a" | "rival-b") {
   const own = world.organisms.filter((o) => o.speciesId === id)
   if (own.length === 0) return
   const affordable = (ability: AbilityId) =>
+    profile.abilities.includes(ability) &&
     world.species[id].dna >= ABILITIES[ability].dnaCost + profile.dnaReserve &&
     abilityBlockedReason(world, id, ability) === null
   const use = (abilityId: AbilityId, position?: Point) =>
@@ -113,23 +114,21 @@ function think(world: WorldState, id: "rival-a" | "rival-b") {
       use("directed-evolution")
   }
 
-  // 3) Pheromone: food when hungry or outmatched, otherwise hunt or avoid by style.
-  let target: Point | null = null
-  let mode: "attract" | "repel" = "attract"
-  const food = nearest(home, world.nutrients)?.position ?? null
-  if (hungry || (profile.style === "hunter" && !strongEnough)) target = food
-  else if (profile.style === "hunter") target = enemy?.position ?? food
-  else if (enemyNear(THREAT_RANGE)) {
-    target = enemy!.position
-    mode = "repel"
-  } else target = food
-  if (!target) return
-  applyGameplayAction(world, {
-    type: "PLACE_PHEROMONE",
-    speciesId: id,
-    position: { x: target.x, y: target.y },
-    mode,
-  })
+  // 3) Pheromones only to retreat. Markers recruit the whole colony, and every attract policy measured
+  // worse than none: steering to food crowded one nutrient, steering into fights fed rival-a to
+  // group mobbing (rival-a births 114 with no markers, 30 with attack markers).
+  const threatened = enemyNear(THREAT_RANGE)
+  if (threatened && (profile.style === "forager" || !strongEnough))
+    mark(enemy!.position, "repel")
+
+  function mark(position: Point, mode: "attract" | "repel") {
+    applyGameplayAction(world, {
+      type: "PLACE_PHEROMONE",
+      speciesId: id,
+      position: { x: position.x, y: position.y },
+      mode,
+    })
+  }
 }
 
 export function runRivals(world: WorldState): void {
