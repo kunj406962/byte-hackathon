@@ -4,7 +4,7 @@ import type { EntitiesState } from "@inglorious/store"
 
 import {
   applyGameplayAction,
-  grantFeedDna,
+  awardFeedDna,
   tickGameplay,
 } from "../gameplay/actions"
 import { ARENA, GENES, GENOME_BUDGET, MATCH_SECONDS } from "./constants"
@@ -120,8 +120,7 @@ const swarmType = {
       const elapsedSeconds = Math.min(world.time, MATCH_SECONDS)
       world.match = { phase: "running", elapsedSeconds }
       // DNA once per authoritative feed event, then gameplay timers and rival AI on sim time.
-      for (const event of world.events)
-        if (event.type === "feed") grantFeedDna(world, event.speciesId)
+      awardFeedDna(world)
       tickGameplay(world)
       const population = countPopulation(world)
       const living = Object.values(population).filter((count) => count > 0)

@@ -201,7 +201,8 @@ describe("gameplay wiring", () => {
 
   it("has fresh gameplay state at creation, start and reset", () => {
     const engine = createSimulation(5)
-    expect(state(engine).gameplay.effects).toEqual([])
+    expect(state(engine).gameplay.counter).toBe(0)
+    expect(state(engine).effects).toEqual([])
     dispatchPlayerAction(engine, { type: "START_MATCH", genome: BASE_GENOME })
     run(engine, 30)
     expect(state(engine).gameplay.counter).toBeGreaterThan(0)

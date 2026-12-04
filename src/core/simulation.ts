@@ -1,5 +1,6 @@
 import { createRng } from "@inglorious/utils/math/rng.js"
 
+import { applyOffspringModifier } from "../gameplay/evolution"
 import { ARENA, POPULATION_LIMIT, TUNING } from "./constants"
 import { mutate, phenotype, type Rng } from "./genetics"
 import type {
@@ -506,7 +507,12 @@ function divide(
     if (o.speciesId === parent.speciesId && o.health > 0) kin++
   if (kin >= TUNING.speciesLimit) return false
 
-  const genome = mutate(parent.genome, rng, bias)
+  // Random mutation, then the species' directed-evolution pull (budget-safe, non-compounding).
+  const genome = applyOffspringModifier(
+    world,
+    parent.speciesId,
+    mutate(parent.genome, rng, bias),
+  )
   const childTraits = phenotype(genome)
   const childEnergy = Math.min(
     parent.energy * TUNING.reproduction.childShare,
