@@ -98,6 +98,8 @@ export const TUNING = {
   swarm: { retreatToGroup: 1.2, mobAllies: 2 },
   // Aggressive genomes digest plant nutrients poorly (corpses are digested fully).
   diet: { plantPenalty: 0.3 },
+  // Bloodlust adds strength x hunt to the hunt utility: enough to seek fights, not to throw lives away.
+  bloodlust: { hunt: 0.5 },
   // Prolific genomes have small bodies: cheaper upkeep, smaller energy store.
   smallBody: { upkeep: 0.9, store: 0.35 },
 }

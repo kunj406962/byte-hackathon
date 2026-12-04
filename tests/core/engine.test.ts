@@ -17,6 +17,7 @@ import {
 import { PLAYER_ACTION_EVENT } from "@/core/events"
 import { countPopulation, createMockWorld, findLeaders } from "@/core/world"
 import { dispatchPlayerAction } from "@/gameplay/controls"
+import * as gameplayTuning from "@/gameplay/tuning"
 
 describe("SWARM simulation", () => {
   it("creates a repeatable arena with unique IDs, three colonies and bounded spawns", () => {
@@ -240,8 +241,12 @@ describe("gameplay wiring", () => {
     }
     expect(fed).toBeGreaterThan(0)
     expect(state(engine).counters.player.feeds).toBe(fed)
-    // The player issues no actions, so every feed is still in the bank.
-    expect(state(engine).species.player.dna).toBe(fed)
+    // The player issues no actions, so every feed is still in the bank (gameplay sets the rate).
+    const feedsPerDna =
+      (gameplayTuning as Record<string, unknown>).FEEDS_PER_DNA ?? 1
+    expect(state(engine).species.player.dna).toBe(
+      Math.floor(fed / (feedsPerDna as number)),
+    )
   })
 
   it("lets rival AI act through the same action pipeline", () => {
