@@ -1,4 +1,5 @@
 export * from "./actions"
+export * from "./evolution"
 export * from "./input"
 export * from "./state"
 export * from "./tuning"
