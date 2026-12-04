@@ -8,6 +8,7 @@ import { dispatchPlayerAction } from "./gameplay/controls"
 import { bindPlayerInput } from "./gameplay/input"
 import { createBattlefield } from "./rendering/battlefield"
 import { createHud } from "./ui/hud"
+import { createSound } from "./ui/sound"
 
 const canvas = document.querySelector<HTMLCanvasElement>("#canvas")
 const hud = document.querySelector<HTMLElement>("#hud")
@@ -16,8 +17,22 @@ if (!canvas || !hud) throw new Error("SWARM requires a canvas and HUD")
 canvas.width = ARENA.width
 canvas.height = ARENA.height
 
-const renderHud = createHud(hud, (action) =>
-  dispatchPlayerAction(engine, action),
+let paused = false
+const renderHud = createHud(
+  hud,
+  (action) => {
+    if (action.type === "RESET_MATCH") unbindInput.cancelTargeting()
+    if (!paused) dispatchPlayerAction(engine, action)
+  },
+  {
+    armToxicBloom: () => unbindInput.armToxicBloom(),
+    setPaused(value) {
+      paused = value
+      if (paused) unbindInput.cancelTargeting()
+      engine.notify(paused ? "pause" : "resume")
+    },
+    sound: createSound(),
+  },
 )
 const engine = new Engine(
   ...createBattlefield(canvas),
@@ -30,11 +45,12 @@ const engine = new Engine(
 await engine.init()
 const unbindInput = bindPlayerInput({
   canvas,
-  getOfferChoiceIds: () =>
-    readWorld(engine.getState()).gameplay.offers.player?.choices.map(
-      ({ id }) => id,
-    ) ?? [],
-  dispatch: (action) => dispatchPlayerAction(engine, action),
+  getOfferChoiceIds: renderHud.offerChoiceIds,
+  onPause: renderHud.togglePause,
+  onTargetingChange: renderHud.setTargeting,
+  dispatch: (action) => {
+    if (!paused) dispatchPlayerAction(engine, action)
+  },
 })
 import.meta.hot?.dispose(() => {
   unbindInput()
