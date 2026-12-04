@@ -38,7 +38,8 @@ async (page) => {
   // Run animation frames so fixed-step simulation receives regular deltas.
   await page.clock.runFor(180_000)
   await liveResult.filter({ hasText: /wins|draw|extinct/i }).waitFor()
-  const counts = (await readPopulation()).map((text) => {
+  const finalPopulation = await readPopulation()
+  const counts = finalPopulation.map((text) => {
     const [, name, count] = text.trim().match(/^(.*?)\s+(\d+)$/) ?? []
     return { name, count: Number(count) }
   })
@@ -71,6 +72,15 @@ async (page) => {
   if ((await timer.innerText()) !== "2:59")
     throw new Error("The second match did not advance")
 
+  await page.clock.runFor(180_000)
+  await liveResult.filter({ hasText: /wins|draw|extinct/i }).waitFor()
+  if (
+    (await liveResult.innerText()) !== result ||
+    JSON.stringify(await readPopulation()) !== JSON.stringify(finalPopulation)
+  ) {
+    throw new Error("The same seed and controls produced a different second match")
+  }
+
   await page.setViewportSize({ width: 390, height: 844 })
   const canvas = page.getByRole("img", { name: /microscopic arena/i })
   const bounds = await canvas.boundingBox()
@@ -101,7 +111,7 @@ async (page) => {
   return {
     result,
     counts,
-    secondMatch: "running",
+    secondMatch: "same deterministic result",
     canvas: "390px proportional",
     errors,
   }

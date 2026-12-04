@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest"
 
 import { ARENA, BASE_GENOME, STARTING_POPULATION } from "@/core/constants"
 import { createSimulationConfig, readWorld } from "@/core/engine"
+import type { SimulationEvents } from "@/core/events"
 import { dispatchPlayerAction, toArenaPoint } from "@/gameplay/controls"
 import { createBattlefield } from "@/rendering/battlefield"
 import { createHud } from "@/ui/hud"
@@ -13,7 +14,11 @@ it("routes a scaled Canvas click through the Forge pointer event to gameplay coo
   const canvas = document.createElement("canvas")
   canvas.width = ARENA.width
   canvas.height = ARENA.height
-  const { ctx } = createContext()
+  const { ctx, at } = createContext()
+  const centers: number[][] = []
+  vi.spyOn(ctx, "arc").mockImplementation((x, y) => {
+    centers.push(at([x, y]))
+  })
   vi.spyOn(canvas, "getContext").mockReturnValue(ctx)
   vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
     new DOMRect(20, 30, 400, 350),
@@ -38,6 +43,10 @@ it("routes a scaled Canvas click through the Forge pointer event to gameplay coo
   engine.update(0)
 
   expect(points.mock.calls).toEqual([[{ x: 200, y: 450 }], [null]])
+  const world = readWorld(engine.getState())
+  for (const { position } of [world.organisms[0], world.nutrients[0]]) {
+    expect(centers).toContainEqual([position.x, ARENA.height - position.y])
+  }
 })
 
 it("shows actual Forge populations and resets the same match through the HUD", () => {
@@ -70,4 +79,29 @@ it("shows actual Forge populations and resets the same match through the HUD", (
   expect(world().match.phase).toBe("setup")
   expect(elapsed()).toBe("3:00")
   expect(population()).toEqual(Array(3).fill(STARTING_POPULATION))
+})
+
+it("publishes consumed nutrients once through the Forge event gameplay uses", () => {
+  const feed = vi.fn<(event: SimulationEvents["organismFeed"]) => void>()
+  const engine = new Engine(createSimulationConfig(1), {
+    systems: [
+      {
+        organismFeed: (_entities, event: SimulationEvents["organismFeed"]) =>
+          feed(event),
+      },
+    ],
+  })
+
+  dispatchPlayerAction(engine, { type: "START_MATCH", genome: BASE_GENOME })
+  for (let frame = 0; frame < 300; frame++) engine.update(1 / 30)
+
+  expect(feed).toHaveBeenCalled()
+  const events = feed.mock.calls.map(([event]) => event)
+  const consumed = new Set(events.map(({ nutrientId }) => nutrientId))
+  const world = readWorld(engine.getState())
+  expect(consumed.size).toBe(events.length)
+  expect(world.nutrients.some(({ id }) => consumed.has(id))).toBe(false)
+  for (const event of events) {
+    expect(world.species[event.speciesId]).toBeDefined()
+  }
 })

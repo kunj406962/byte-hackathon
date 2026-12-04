@@ -10,7 +10,7 @@ pnpm build
 pnpm preview --host 127.0.0.1 --port 4180 --strictPort
 ```
 
-Use the default genome and seed for the deterministic starting scenario. Show the arena, the three starting populations, the clock and a reset. Use an actual completed match for the final demo once player input is connected.
+Use seed 1 and the default 25/25/25/25 genome for the deterministic starting scenario. The browser acceptance check on simulation commit `24957a6` replayed this scenario twice without tactical input and produced the same result both times. Player won with 39 organisms, Coral had 11, and Violet had 30. Use an interactive match for the final demo once steering is connected.
 
 | Control                  | Demonstrate when available                                 |
 | ------------------------ | ---------------------------------------------------------- |
@@ -19,7 +19,7 @@ Use the default genome and seed for the deterministic starting scenario. Show th
 | Q                        | Bloodlust                                                  |
 | R                        | Directed evolution                                         |
 
-The foundation HUD exposes Start Preview and Reset Preview. Confirm the selected genome, tactical inputs and displayed results in the release build before presenting them.
+The current integration build exposes Start Preview and Reset Preview. Autonomous feeding, combat and reproduction are wired to the clock and results. Player steering, genome selection and ability controls are pending their integration.
 
 ## Explain the architecture
 
@@ -27,7 +27,7 @@ Inglorious Engine runs the frame loop and the authoritative Store. The simulatio
 
 ## Run the browser acceptance check
 
-With Playwright CLI 0.1.22 and Chromium installed, run the script against the production preview. The script advances browser animation frames, checks the result against the displayed populations and starts a second match.
+With Playwright CLI 0.1.22 and Chromium installed, run the script against the production preview. The script advances browser animation frames, checks the result against the displayed populations and repeats the match to check for stale state.
 
 ```sh
 playwright-cli -s=swarm-qa open http://127.0.0.1:4180/
