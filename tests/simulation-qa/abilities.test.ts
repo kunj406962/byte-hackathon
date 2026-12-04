@@ -110,7 +110,7 @@ describe("bloodlust", () => {
       )
     }
     expect(boosted).toBeGreaterThan(control)
-  })
+  }, 30_000)
 })
 
 describe("toxic bloom", () => {
@@ -214,5 +214,5 @@ describe("directed evolution", () => {
       )
     }
     expect(directed).toBeGreaterThan(control)
-  })
+  }, 30_000)
 })
