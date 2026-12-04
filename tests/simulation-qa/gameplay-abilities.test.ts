@@ -1,9 +1,10 @@
 // Gameplay ability layer (src/gameplay) against a real seeded world: DNA economy, costs, cooldowns,
 // expiry, genome validity, rival AI and determinism, plus the same lifecycle through the engine.
+import { Engine } from "@inglorious/engine/core/engine.js"
 import { describe, expect, it } from "vitest"
 
 import { ARENA, GENES, TUNING } from "@/core/constants"
-import { isGenome } from "@/core/engine"
+import { createSimulationConfig, isGenome, readWorld } from "@/core/engine"
 import type { PlayerAction } from "@/core/events"
 import type { Genome, WorldState } from "@/core/types"
 import { createMockWorld } from "@/core/world"
@@ -398,5 +399,47 @@ describe("integrated engine", () => {
     const { engine, world } = createMatch({ seed: 8 })
     for (let i = 0; i < 20; i++) engine.update(0.5)
     expect(world().species.player.dna).toBeGreaterThan(0)
+  })
+
+  it("engine conserves DNA and broadcasts mitosis births exactly once", () => {
+    const heard = { births: 0 }
+    const config = createSimulationConfig(6)
+    const { world } = config.entities.swarm.sim
+    world.match = { phase: "running", elapsedSeconds: 0 }
+    world.species.player.dna = 40
+    const engine = new Engine(config, {
+      types: { Listener: { organismBirth: () => void heard.births++ } },
+      entities: { listener: { type: "Listener" } },
+    })
+    engine.update(0.5)
+    const dnaBefore = readWorld(engine.getState()).species.player.dna
+    const feedsBefore = readWorld(engine.getState()).counters.player.feeds
+    // Same frame: duplicate mitosis must be refused by the cooldown, bloodlust charged once.
+    dispatchPlayerAction(engine, ability("mitosis"))
+    dispatchPlayerAction(engine, ability("mitosis"))
+    dispatchPlayerAction(engine, bloodlust)
+    dispatchPlayerAction(engine, bloodlust)
+    engine.update(0.5)
+    const lust = (w: ReturnType<typeof readWorld>) =>
+      w.effects.filter(
+        (e) => e.kind === "bloodlust" && e.speciesId === "player",
+      )
+    expect(lust(readWorld(engine.getState()))).toHaveLength(1)
+    for (let i = 0; i < 19; i++) engine.update(0.5)
+    const after = readWorld(engine.getState())
+    const births = Object.values(after.counters).reduce(
+      (s, c) => s + c.births,
+      0,
+    )
+    expect(heard.births).toBe(births)
+    expect(after.counters.player.births).toBeGreaterThan(0)
+    expect(after.species.player.dna).toBe(
+      dnaBefore -
+        ABILITIES.mitosis.dnaCost -
+        BLOODLUST.dnaCost +
+        (after.counters.player.feeds - feedsBefore) * DNA_PER_FEED,
+    )
+    // Bloodlust has expired after 10 s; no duplicate ever existed.
+    expect(lust(after)).toHaveLength(0)
   })
 })
