@@ -3,6 +3,8 @@ export interface Point {
   y: number
 }
 
+export type Gene = "aggression" | "mobility" | "metabolism" | "reproduction"
+
 export interface Genome {
   aggression: number
   mobility: number
@@ -21,14 +23,32 @@ export interface Species {
   dna: number
 }
 
+export type Behavior =
+  "explore" | "forage" | "hunt" | "defend" | "flee" | "rally"
+export type DeathCause = "combat" | "starvation" | "toxin"
+
 export interface Organism {
   id: string
+  seq: number
   speciesId: SpeciesId
   position: Point
+  velocity: Point
+  heading: number
   genome: Genome
   energy: number
   health: number
   generation: number
+  parentId: string | null
+  attackCooldown: number
+  reproduceCooldown: number
+  behavior: Behavior
+  targetId: string | null
+  /** Friend centroid offset and mean friend velocity, refreshed at perception. */
+  flock: Point
+  align: Point
+  kills: number
+  killerId: string | null
+  lastHarm: DeathCause
 }
 
 export interface Nutrient {
@@ -57,11 +77,57 @@ export interface Ability {
   cooldownSeconds: number
 }
 
-export interface EnvironmentalEvent {
+/** Timed modifier applied by abilities and the environment. */
+export interface Effect {
   id: string
-  kind: "nutrient-bloom" | "famine"
+  kind:
+    | "bloodlust"
+    | "directed-evolution"
+    | "toxic-bloom"
+    | "nutrient-bloom"
+    | "famine"
+  /** Owner: boosted by bloodlust / directed-evolution, immune to its own toxic-bloom. */
+  speciesId?: SpeciesId
+  /** Zone centre and radius for toxic-bloom and nutrient-bloom. */
+  position?: Point
+  radius?: number
+  /** Gene favoured by directed-evolution mutations. */
+  gene?: Gene
+  /** Bloodlust damage bonus, toxin damage per second, bloom spawns per second or famine fraction. */
+  strength: number
   expiresAt: number
 }
+
+export interface SpeciesCounters {
+  feeds: number
+  energyEaten: number
+  births: number
+  kills: number
+  deaths: number
+  starvations: number
+}
+
+export type SimulationEvent =
+  | {
+      type: "feed"
+      organismId: string
+      speciesId: SpeciesId
+      nutrientId: string
+    }
+  | {
+      type: "birth"
+      organismId: string
+      speciesId: SpeciesId
+      parentId: string
+    }
+  | {
+      type: "death"
+      organismId: string
+      speciesId: SpeciesId
+      cause: DeathCause
+      killerId: string | null
+      killerSpeciesId: SpeciesId | null
+    }
 
 export interface MatchResult {
   reason: "time" | "elimination"
@@ -80,7 +146,18 @@ export interface WorldState {
   organisms: Organism[]
   nutrients: Nutrient[]
   pheromones: Pheromone[]
-  environmentalEvents: EnvironmentalEvent[]
+  effects: Effect[]
+  /** Cumulative per-species counters since the match started. */
+  counters: Record<SpeciesId, SpeciesCounters>
+  /** Events produced by the latest engine update only. */
+  events: SimulationEvent[]
+  /** Fixed-step bookkeeping: rngState makes a seed plus input sequence reproducible. */
+  rngState: number[]
+  tick: number
+  time: number
+  accumulator: number
+  nextId: number
+  nutrientBudget: number
 }
 
 type DeepReadonly<T> = T extends object
