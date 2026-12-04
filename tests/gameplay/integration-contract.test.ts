@@ -101,11 +101,12 @@ describe("gameplay on the live simulation (engine contract)", () => {
     let control = 0
     const kills = (deaths: { cause: string; killer: string | null }[]) =>
       deaths.filter((d) => d.cause === "combat" && d.killer === "player").length
-    for (const seed of [1, 2, 3, 4, 5, 6]) {
-      control += kills(play(start(seed), 40).deaths)
+    // 90 s fits ~4 casts at the 25 s cooldown; one 6 s cast in 40 s was within cross-platform noise.
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      control += kills(play(start(seed), 90).deaths)
       // Unlimited DNA isolates the ability; cooldown and duration still apply.
       boosted += kills(
-        play(start(seed), 40, (w) => {
+        play(start(seed), 90, (w) => {
           w.species.player.dna = 99
           applyGameplayAction(w, playerAbility("bloodlust"))
         }).deaths,
