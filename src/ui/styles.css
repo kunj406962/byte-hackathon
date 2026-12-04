@@ -813,21 +813,19 @@ kbd {
 /* ---------- small screens: HUD flows below the arena ---------- */
 @media (max-width: 860px) {
   main {
-    padding-top: 112px;
-  }
-
-  #hud {
-    position: static;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
-    margin-top: 12px;
+    padding-top: 12px;
+  }
+
+  #hud {
+    display: contents;
   }
 
   .topbar {
-    top: 12px;
-    left: 16px;
-    right: 16px;
+    position: static;
+    grid-row: 1;
     gap: 0.5rem 1rem;
   }
 
@@ -851,6 +849,10 @@ kbd {
   .abilities {
     flex-wrap: wrap;
     justify-content: center;
+  }
+
+  .dock {
+    grid-row: 3;
   }
 
   .presets {
