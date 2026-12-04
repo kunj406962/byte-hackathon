@@ -65,6 +65,60 @@ canvas {
   color: #c4a1ff;
 }
 
+.genome-form {
+  margin-top: 1.25rem;
+}
+
+.genome-form fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid #32485b;
+  border-radius: 0.35rem;
+}
+
+.genome-form legend {
+  padding: 0 0.4rem;
+  font-weight: 600;
+}
+
+.genome-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+  gap: 0.75rem;
+}
+
+.genome-fields label {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.genome-fields input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 0.65rem;
+  border: 1px solid #32485b;
+  border-radius: 0.35rem;
+  background: #0b1723;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.genome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1.25rem;
+  margin-top: 0.75rem;
+}
+
+.genome-actions p {
+  margin: 0;
+}
+
 button {
   min-height: 44px;
   border: 1px solid #5eead4;
@@ -76,7 +130,13 @@ button {
   cursor: pointer;
 }
 
-button:focus-visible {
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+button:focus-visible,
+.genome-fields input:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 3px;
 }
