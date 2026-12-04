@@ -26,7 +26,7 @@ Colonies spawn on an equilateral triangle (radius 180 around (400,345)), every c
 | metabolism   | lower all costs, larger energy store                                      | (points not spent on fighting, speed or breeding)                       |
 | reproduction | lower split threshold, shorter cooldown, small body (upkeep × (1 − 0.9r)) | small energy store (× (1 − 0.35r)), lower max health, frailer offspring |
 
-A mutation (60% per birth) moves 1–6 points from one gene to another, so the budget stays exactly 100 and no gene goes above 80. Then gameplay's `applyOffspringModifier` pulls the newborn up to 10 points toward the species genome plus the chosen directed-evolution shift (zero-sum, fixed target, no compounding).
+A mutation (90% per birth) moves 1–15 points from one gene to another, so the budget stays exactly 100 and no gene goes above 80. Then gameplay's `applyOffspringModifier` pulls the newborn up to 10 points toward the species genome plus the chosen directed-evolution shift (zero-sum, fixed target, no compounding).
 
 ## Integration contracts
 
