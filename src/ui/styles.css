@@ -564,6 +564,41 @@ kbd {
   color: var(--gold);
 }
 
+.dna {
+  position: relative;
+}
+
+.dna-pop {
+  position: absolute;
+  top: -6px;
+  right: -10px;
+  font: 700 0.85rem var(--mono);
+  font-style: normal;
+  pointer-events: none;
+  animation: pop 1100ms ease-out forwards;
+}
+
+.dna-pop.gain {
+  color: var(--gold);
+  text-shadow: 0 0 10px rgb(242 207 122 / 0.7);
+}
+
+.dna-pop.spend {
+  color: #ff8f8f;
+  text-shadow: 0 0 10px rgb(255 107 107 / 0.7);
+}
+
+@keyframes pop {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-26px);
+  }
+}
+
 .dna strong {
   font: 700 1.6rem/1.1 var(--mono);
   font-variant-numeric: tabular-nums;

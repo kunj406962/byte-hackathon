@@ -25,6 +25,7 @@ import { evolutionTarget, getGameplayView } from "@/gameplay"
 import type { Sound } from "./sound"
 
 const SECONDS_PER_MINUTE = 60
+const DNA_POP_MS = 1100
 // Gameplay's read helpers never write; they are typed for the mutable world they also serve.
 const readable = (world: WorldSnapshot) => world as unknown as WorldState
 
@@ -123,6 +124,10 @@ export function createHud(
   let lastWorld: WorldSnapshot | null = null
   let lastTick = -1
   let announced = false
+  // Floating +N / -N beside the DNA counter whenever the authoritative value changes.
+  let lastDna: number | null = null
+  let dnaPops: { id: number; delta: number; at: number }[] = []
+  let popId = 0
 
   const genome = (): Genome =>
     Object.fromEntries(
@@ -156,7 +161,11 @@ export function createHud(
     const { match, species } = world
     const isSetup = match.phase === "setup"
     if (!isSetup) drafts = draftsOf(BASE_GENOME)
-    if (isSetup) announced = false
+    if (isSetup) {
+      announced = false
+      lastDna = null
+      dnaPops = []
+    }
     if (world.tick !== lastTick) {
       lastTick = world.tick
       sound?.events(world.events)
@@ -378,6 +387,14 @@ export function createHud(
 
   const renderPlay = (world: WorldSnapshot) => {
     const view = getGameplayView(readable(world), "player")
+    const now = performance.now()
+    if (lastDna !== null && view.dna !== lastDna)
+      dnaPops = [
+        ...dnaPops,
+        { id: popId++, delta: view.dna - lastDna, at: now },
+      ]
+    lastDna = view.dna
+    dnaPops = dnaPops.filter((pop) => now - pop.at < DNA_POP_MS)
     const mine = world.organisms.filter((o) => o.speciesId === "player")
     const maxGeneration = mine.reduce((m, o) => Math.max(m, o.generation), 0)
     const startGenome = world.species.player.genome
@@ -433,6 +450,14 @@ export function createHud(
       <section class="dock" aria-label="Abilities">
         <div class="dna" aria-label="DNA">
           <span>DNA</span><strong>${view.dna}</strong>
+          ${dnaPops.map(
+            (pop) =>
+              html`<em
+                class=${pop.delta > 0 ? "dna-pop gain" : "dna-pop spend"}
+                aria-hidden="true"
+                >${pop.delta > 0 ? "+" : "−"}${Math.abs(pop.delta)}</em
+              >`,
+          )}
         </div>
         <div class="abilities">
           ${view.abilities.map((ability) => {
