@@ -7,6 +7,7 @@ import { phenotype } from "@/core/genetics"
 import { addEffect, triggerMitosis } from "@/core/simulation"
 import type { Effect, SpeciesId, WorldState } from "@/core/types"
 import { createMockWorld } from "@/core/world"
+import { PHEROMONE } from "@/gameplay"
 import { dispatchPlayerAction } from "@/gameplay/controls"
 
 import {
@@ -61,13 +62,21 @@ describe("effect lifecycle", () => {
       position: { x: 300, y: 300 },
       mode: "attract",
     })
+    // Rival AI is live, so look only at the player's own effect and marker.
+    const mine = <T extends { speciesId?: string }>(items: readonly T[]) =>
+      items.filter((item) => item.speciesId === "player")
     for (let t = 0; t < 1.9; t += 0.1) engine.update(0.1)
-    expect(world().effects).toHaveLength(1)
-    expect(world().pheromones).toHaveLength(1)
+    expect(mine(world().effects)).toHaveLength(1)
+    expect(mine(world().pheromones)).toHaveLength(1)
     for (let t = 0; t < 0.3; t += 0.1) engine.update(0.1)
-    expect(world().effects).toHaveLength(0)
-    for (let t = 0; t < TUNING.pheromone.seconds; t += 0.1) engine.update(0.1)
-    expect(world().pheromones).toHaveLength(0)
+    expect(mine(world().effects)).toHaveLength(0)
+    // Gameplay's duration once the engine routes pheromones through it; core's before.
+    const lifetime = Math.max(
+      PHEROMONE.durationSeconds,
+      TUNING.pheromone.seconds,
+    )
+    for (let t = 0; t < lifetime; t += 0.1) engine.update(0.1)
+    expect(mine(world().pheromones)).toHaveLength(0)
   })
 
   it("the same seed and effects replay identically", () => {

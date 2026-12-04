@@ -1,6 +1,5 @@
 // Gameplay ability layer (src/gameplay) against a real seeded world: DNA economy, costs, cooldowns,
-// expiry, genome validity, rival AI and determinism. `it.fails` pins a defect that still needs core
-// wiring: when it is fixed the test fails, so flip it to `it`.
+// expiry, genome validity, rival AI and determinism, plus the same lifecycle through the engine.
 import { describe, expect, it } from "vitest"
 
 import { ARENA, GENES, TUNING } from "@/core/constants"
@@ -23,6 +22,7 @@ import {
   MUTATION_POOL,
   PHEROMONE,
   rebalance,
+  RIVAL_PROFILES,
   tickGameplay,
   TOXIC_BLOOM,
 } from "@/gameplay"
@@ -363,15 +363,19 @@ describe("rival AI", () => {
     expect(world.pheromones.some((p) => p.speciesId === "player")).toBe(false)
     expect(gameplay(world).cooldowns.player).toEqual({})
     for (const id of ["rival-a", "rival-b"] as const) {
-      expect(world.pheromones.some((p) => p.speciesId === id)).toBe(true)
-      // Both rivals spent DNA on something with a cooldown.
-      expect(Object.keys(gameplay(world).cooldowns[id]).length).toBeGreaterThan(
-        1,
+      // Every rival spent DNA on at least one of its own abilities.
+      const used = Object.keys(gameplay(world).cooldowns[id]).filter(
+        (key) => key !== "pheromone",
       )
+      expect(used.length, id).toBeGreaterThan(0)
+      for (const key of used)
+        expect(RIVAL_PROFILES[id].abilities).toContain(key)
     }
+    // Rivals only ever mark retreats.
+    for (const p of world.pheromones) expect(p.mode).toBe("repel")
     // Rivals think every few seconds rather than every tick.
-    const pheromoneCooldowns = Object.values(gameplay(world).rivalNextActAt)
-    expect(Math.max(...pheromoneCooldowns)).toBeGreaterThan(10)
+    const nextActs = Object.values(gameplay(world).rivalNextActAt)
+    expect(Math.max(...nextActs)).toBeGreaterThan(10)
   })
 
   it("is deterministic for a seed", () => {
@@ -380,8 +384,7 @@ describe("rival AI", () => {
 })
 
 describe("integrated engine", () => {
-  // GAP (core wiring): engine.ts routes only START/RESET/PLACE_PHEROMONE and never calls
-  // applyGameplayAction, awardFeedDna or tickGameplay. Flip to `it` once wired.
+  // Needs engine wiring (feature/simulation-xander 226b596). Flip both to `it` when merged with it.
   it.fails("ACTIVATE_ABILITY through the engine spends DNA", () => {
     const { engine, world } = createMatch({
       seed: 1,
