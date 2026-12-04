@@ -57,7 +57,7 @@ export const TUNING = {
   health: {
     base: 80,
     aggression: 60,
-    reproduction: -30,
+    reproduction: -10,
     starve: 10,
     regen: 3,
     regenCost: 0.6,
