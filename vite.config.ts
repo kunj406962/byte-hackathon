@@ -8,5 +8,9 @@ export default defineConfig({
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
 
-  test: { environment: "jsdom" },
+  test: {
+    environment: "jsdom",
+    // Full seeded matches exceed five seconds on shared CI runners.
+    testTimeout: process.env.CI ? 30_000 : 5_000,
+  },
 })
