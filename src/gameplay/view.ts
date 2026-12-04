@@ -1,4 +1,4 @@
-import type { AbilityId, SpeciesId } from "../core/types"
+import type { AbilityId, SpeciesId, WorldState } from "../core/types"
 import {
   abilityBlockedReason,
   cooldownRemaining,
@@ -6,7 +6,7 @@ import {
   openOffer,
   type Rejection,
 } from "./actions"
-import type { GameplayWorld, MutationChoice } from "./state"
+import type { MutationChoice } from "./state"
 import { ABILITIES } from "./tuning"
 
 export interface AbilityView {
@@ -35,11 +35,11 @@ const ORDER: AbilityId[] = [
 
 /** Read-only HUD model for one species (Santiago consumes this). */
 export function getGameplayView(
-  world: GameplayWorld,
+  world: WorldState,
   speciesId: SpeciesId,
 ): GameplayView {
   const offer = openOffer(world, speciesId)
-  const effect = world.gameplay.effects.find(
+  const effect = world.effects.find(
     (e) => e.speciesId === speciesId && e.kind === "bloodlust",
   )
   return {
@@ -49,9 +49,9 @@ export function getGameplayView(
       const reason = abilityBlockedReason(world, speciesId, id)
       return {
         id,
-        dnaCost: spec?.dnaCost ?? 0,
-        cooldownSeconds: spec?.cooldownSeconds ?? 0,
-        cooldownRemaining: spec ? cooldownRemaining(world, speciesId, id) : 0,
+        dnaCost: spec.dnaCost,
+        cooldownSeconds: spec.cooldownSeconds,
+        cooldownRemaining: cooldownRemaining(world, speciesId, id),
         available: reason === null,
         reason,
       }
@@ -63,7 +63,7 @@ export function getGameplayView(
         }
       : null,
     bloodlustSecondsLeft: effect
-      ? Math.max(0, effect.expiresAt - now(world))
+      ? Math.max(0, effect.expiresAt - world.time)
       : 0,
   }
 }

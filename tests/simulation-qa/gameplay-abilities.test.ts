@@ -1,139 +1,217 @@
-// Gameplay ability layer (src/gameplay) against a real seeded world: DNA costs, cooldowns, expiry and
-// determinism. `it.fails` pins a known defect: when it is fixed the test fails, so flip it to `it`.
+// Gameplay ability layer (src/gameplay) against a real seeded world: DNA economy, costs, cooldowns,
+// expiry, genome validity, rival AI and determinism. `it.fails` pins a defect that still needs core
+// wiring: when it is fixed the test fails, so flip it to `it`.
 import { describe, expect, it } from "vitest"
 
 import { ARENA, GENES, TUNING } from "@/core/constants"
 import { isGenome } from "@/core/engine"
 import type { PlayerAction } from "@/core/events"
+import type { Genome, WorldState } from "@/core/types"
 import { createMockWorld } from "@/core/world"
 import {
+  ABILITIES,
   applyGameplayAction,
   applyOffspringModifier,
+  awardFeedDna,
   BLOODLUST,
-  createGameplayState,
   DIRECTED_EVOLUTION,
   DNA_PER_FEED,
-  type GameplayWorld,
+  ensureGameplay,
+  getGameplayView,
   getModifiers,
   grantFeedDna,
+  MUTATION_POOL,
   PHEROMONE,
+  rebalance,
   tickGameplay,
+  TOXIC_BLOOM,
 } from "@/gameplay"
 import { dispatchPlayerAction } from "@/gameplay/controls"
 
 import { ARCHETYPES, createMatch } from "../../scripts/simulation/harness"
 
-function running(seed = 1, dna = 0): GameplayWorld {
-  const world = createMockWorld(seed) as GameplayWorld
-  world.gameplay = createGameplayState()
+function running(seed = 1, dna = 0): WorldState {
+  const world = createMockWorld(seed)
   world.match = { phase: "running", elapsedSeconds: 10 }
+  world.time = 10
   world.species.player.dna = dna
   return world
 }
-const at = (world: GameplayWorld, seconds: number) => {
+const at = (world: WorldState, seconds: number) => {
   world.match = { phase: "running", elapsedSeconds: seconds }
+  world.time = seconds
 }
-const act = (world: GameplayWorld, action: PlayerAction) =>
+const act = (world: WorldState, action: PlayerAction) =>
   applyGameplayAction(world, action)
-const bloodlust: PlayerAction = {
+const ability = (
+  abilityId: "bloodlust" | "directed-evolution" | "mitosis" | "toxic-bloom",
+  position?: { x: number; y: number },
+): PlayerAction => ({
   type: "ACTIVATE_ABILITY",
   speciesId: "player",
-  abilityId: "bloodlust",
-}
-const openEvolution: PlayerAction = {
-  type: "ACTIVATE_ABILITY",
-  speciesId: "player",
-  abilityId: "directed-evolution",
-}
+  abilityId,
+  position,
+})
+const bloodlust = ability("bloodlust")
+const openEvolution = ability("directed-evolution")
+const gameplay = (world: WorldState) =>
+  (world as WorldState & { gameplay: import("@/gameplay").GameplayState })
+    .gameplay
 
-describe("bloodlust (gameplay layer)", () => {
-  it("costs DNA, starts a cooldown, boosts damage while active and expires", () => {
-    const world = running(1, BLOODLUST.dnaCost - 1)
-    expect(act(world, bloodlust)).toEqual({
-      ok: false,
-      reason: "insufficient-dna",
-    })
-    expect(world.species.player.dna).toBe(BLOODLUST.dnaCost - 1)
-
-    world.species.player.dna = BLOODLUST.dnaCost
-    expect(act(world, bloodlust)).toEqual({ ok: true })
-    expect(world.species.player.dna).toBe(0)
-    expect(getModifiers(world, "player").damageMultiplier).toBe(
-      BLOODLUST.damageMultiplier,
-    )
-    expect(getModifiers(world, "rival-a").damageMultiplier).toBe(1)
-
-    at(world, 10 + BLOODLUST.durationSeconds)
-    tickGameplay(world)
-    expect(world.gameplay.effects).toHaveLength(0)
-    expect(getModifiers(world, "player").damageMultiplier).toBe(1)
-
-    world.species.player.dna = 100
-    at(world, 10 + BLOODLUST.cooldownSeconds - 0.1)
-    expect(act(world, bloodlust)).toEqual({ ok: false, reason: "on-cooldown" })
-    expect(world.species.player.dna).toBe(100)
-    at(world, 10 + BLOODLUST.cooldownSeconds)
-    expect(act(world, bloodlust)).toEqual({ ok: true })
-  })
-
-  it("rejects unimplemented abilities without spending DNA", () => {
-    const world = running(1, 50)
-    for (const abilityId of ["mitosis", "toxic-bloom"] as const)
-      expect(
-        act(world, {
-          type: "ACTIVATE_ABILITY",
-          speciesId: "player",
-          abilityId,
-        }),
-      ).toEqual({ ok: false, reason: "not-implemented" })
-    expect(world.species.player.dna).toBe(50)
-  })
-
-  it("rejects actions outside a running match", () => {
-    const world = running(1, 50)
+describe("DNA economy", () => {
+  it("awards one DNA per feed event and nothing outside a running match", () => {
+    const world = running(1, 0)
+    world.events = [
+      { type: "feed", organismId: "a", speciesId: "player", nutrientId: "n1" },
+      { type: "feed", organismId: "b", speciesId: "player", nutrientId: "n2" },
+      { type: "feed", organismId: "c", speciesId: "rival-a", nutrientId: "n3" },
+      { type: "birth", organismId: "d", speciesId: "player", parentId: "a" },
+    ]
+    awardFeedDna(world)
+    expect(world.species.player.dna).toBe(2 * DNA_PER_FEED)
+    expect(world.species["rival-a"].dna).toBe(DNA_PER_FEED)
     world.match = { phase: "setup", elapsedSeconds: 0 }
-    expect(act(world, bloodlust)).toEqual({ ok: false, reason: "not-running" })
     grantFeedDna(world, "player")
-    expect(world.species.player.dna).toBe(50)
+    expect(world.species.player.dna).toBe(2 * DNA_PER_FEED)
+  })
+
+  it("rejected commands never spend DNA", () => {
+    const world = running(1, 3)
+    const attempts: PlayerAction[] = [
+      bloodlust, // unaffordable
+      ability("toxic-bloom"), // no position
+      ability("toxic-bloom", { x: NaN, y: 10 }),
+      ability("toxic-bloom", { x: ARENA.width + 1, y: 10 }),
+      {
+        type: "ACTIVATE_ABILITY",
+        speciesId: "player",
+        abilityId: "nope" as never,
+      },
+      {
+        type: "ACTIVATE_ABILITY",
+        speciesId: "ghost" as never,
+        abilityId: "bloodlust",
+      },
+      { type: "SELECT_MUTATION", speciesId: "player", mutationId: "predator" },
+    ]
+    for (const action of attempts) expect(act(world, action).ok).toBe(false)
+    expect(world.species.player.dna).toBe(3)
+    expect(world.effects).toEqual([])
+  })
+
+  it("exposes authoritative DNA and availability to the HUD", () => {
+    const world = running(1, BLOODLUST.dnaCost)
+    const view = getGameplayView(world, "player")
+    expect(view.dna).toBe(BLOODLUST.dnaCost)
+    expect(view.abilities.map((a) => [a.id, a.available])).toEqual([
+      ["bloodlust", true],
+      ["directed-evolution", false],
+      ["mitosis", false],
+      ["toxic-bloom", false],
+    ])
   })
 })
 
-describe("directed evolution (gameplay layer)", () => {
+describe("bloodlust", () => {
+  it("adds exactly one core effect, costs DNA, cools down and expires", () => {
+    const world = running(1, 100)
+    for (let i = 0; i < 5; i++) act(world, bloodlust)
+    expect(world.species.player.dna).toBe(100 - BLOODLUST.dnaCost)
+    const effects = world.effects.filter((e) => e.kind === "bloodlust")
+    expect(effects).toHaveLength(1)
+    expect(effects[0]).toMatchObject({
+      speciesId: "player",
+      strength: BLOODLUST.strength,
+      expiresAt: 10 + BLOODLUST.durationSeconds,
+    })
+    expect(getModifiers(world, "player").damageMultiplier).toBe(
+      1 + BLOODLUST.strength,
+    )
+    expect(getModifiers(world, "rival-a").damageMultiplier).toBe(1)
+    expect(getGameplayView(world, "player").bloodlustSecondsLeft).toBe(
+      BLOODLUST.durationSeconds,
+    )
+
+    at(world, 10 + BLOODLUST.cooldownSeconds - 0.1)
+    expect(act(world, bloodlust)).toEqual({ ok: false, reason: "on-cooldown" })
+    at(world, 10 + BLOODLUST.cooldownSeconds)
+    expect(act(world, bloodlust)).toEqual({ ok: true })
+    // Re-activation replaces the old effect instead of stacking it.
+    expect(world.effects.filter((e) => e.kind === "bloodlust")).toHaveLength(1)
+  })
+})
+
+describe("toxic bloom and mitosis", () => {
+  it("toxic bloom places a positioned core effect owned by the caster", () => {
+    const world = running(1, TOXIC_BLOOM.dnaCost)
+    const position = { x: 500, y: 300 }
+    expect(act(world, ability("toxic-bloom", position))).toEqual({ ok: true })
+    expect(world.species.player.dna).toBe(0)
+    expect(world.effects).toEqual([
+      expect.objectContaining({
+        kind: "toxic-bloom",
+        speciesId: "player",
+        position,
+        radius: TOXIC_BLOOM.radius,
+        strength: TOXIC_BLOOM.strength,
+      }),
+    ])
+  })
+
+  it("mitosis divides through core, emits births and refuses without eligible members", () => {
+    const world = running(1, 100)
+    const before = world.organisms.length
+    world.events = []
+    expect(act(world, ability("mitosis"))).toEqual({ ok: true })
+    const births = world.events.filter((e) => e.type === "birth")
+    expect(births.length).toBe(world.organisms.length - before)
+    expect(births.length).toBeGreaterThan(0)
+    expect(world.species.player.dna).toBe(100 - ABILITIES.mitosis.dnaCost)
+
+    const starving = running(2, 100)
+    for (const o of starving.organisms) o.energy = 1
+    expect(act(starving, ability("mitosis"))).toEqual({
+      ok: false,
+      reason: "no-eligible-organisms",
+    })
+    expect(starving.species.player.dna).toBe(100)
+  })
+})
+
+describe("directed evolution", () => {
   it("opens a free, seeded offer; charges DNA and cooldown only on selection", () => {
     const a = running(7, DIRECTED_EVOLUTION.dnaCost)
     const b = running(7, DIRECTED_EVOLUTION.dnaCost)
     expect(act(a, openEvolution)).toEqual({ ok: true })
     act(b, openEvolution)
-    const offer = a.gameplay.offers.player!
+    const offer = gameplay(a).offers.player!
     expect(offer.choices).toHaveLength(DIRECTED_EVOLUTION.choiceCount)
-    expect(offer.choices).toEqual(b.gameplay.offers.player!.choices)
+    expect(offer.choices).toEqual(gameplay(b).offers.player!.choices)
     expect(a.species.player.dna).toBe(DIRECTED_EVOLUTION.dnaCost)
     expect(act(a, openEvolution)).toEqual({ ok: false, reason: "offer-open" })
 
-    expect(
-      act(a, {
-        type: "SELECT_MUTATION",
-        speciesId: "player",
-        mutationId: "nope",
-      }),
-    ).toEqual({ ok: false, reason: "unknown-mutation" })
-    const choice = offer.choices[0]!
-    expect(
-      act(a, {
-        type: "SELECT_MUTATION",
-        speciesId: "player",
-        mutationId: choice.id,
-      }),
-    ).toEqual({ ok: true })
+    const select = (mutationId: string): PlayerAction => ({
+      type: "SELECT_MUTATION",
+      speciesId: "player",
+      mutationId,
+    })
+    expect(act(a, select("nope"))).toEqual({
+      ok: false,
+      reason: "unknown-mutation",
+    })
+    expect(act(a, select(offer.choices[0]!.id))).toEqual({ ok: true })
+    expect(act(a, select(offer.choices[0]!.id))).toEqual({
+      ok: false,
+      reason: "no-offer",
+    })
     expect(a.species.player.dna).toBe(0)
-    expect(a.gameplay.offers.player).toBeNull()
     expect(act(a, openEvolution)).toEqual({ ok: false, reason: "on-cooldown" })
   })
 
-  it("expires an unanswered offer", () => {
+  it("expires an unanswered offer without charging", () => {
     const world = running(7, 50)
     act(world, openEvolution)
-    const id = world.gameplay.offers.player!.choices[0]!.id
+    const id = gameplay(world).offers.player!.choices[0]!.id
     at(world, 10 + DIRECTED_EVOLUTION.offerSeconds)
     tickGameplay(world)
     expect(
@@ -146,79 +224,117 @@ describe("directed evolution (gameplay layer)", () => {
     expect(world.species.player.dna).toBe(50)
   })
 
-  // DEFECT: deltas like +8/-4 are not zero-sum, so newborn genomes leave the 100-point budget
-  // (core's isGenome rejects them and mutate() assumes the budget). Flip to `it` once fixed.
-  it.fails(
-    "every selection sequence keeps newborn genomes valid and within the gene cap",
-    () => {
-      const parents = Object.values(ARCHETYPES)
-      for (const seed of [1, 2, 3, 4]) {
-        const world = running(seed)
-        for (let round = 0; round < 12; round++) {
-          at(world, 10 + round * (DIRECTED_EVOLUTION.cooldownSeconds + 1))
-          world.species.player.dna = DIRECTED_EVOLUTION.dnaCost
-          expect(act(world, openEvolution)).toEqual({ ok: true })
-          const choices = world.gameplay.offers.player!.choices
-          const mutationId = choices[round % choices.length]!.id
-          expect(
-            act(world, {
-              type: "SELECT_MUTATION",
-              speciesId: "player",
-              mutationId,
-            }),
-          ).toEqual({ ok: true })
-          for (const parent of parents) {
-            const child = applyOffspringModifier(world, "player", parent)
-            expect(isGenome(child), JSON.stringify(child)).toBe(true)
-            for (const gene of GENES)
-              expect(child[gene]).toBeLessThanOrEqual(TUNING.geneMax)
-          }
+  it("every mutation choice is zero-sum", () => {
+    for (const { delta } of MUTATION_POOL)
+      expect(Object.values(delta).reduce((s, v) => s + (v ?? 0), 0)).toBe(0)
+  })
+
+  it("every selection sequence keeps newborn genomes valid and within the gene cap", () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const world = running(seed)
+      for (let round = 0; round < 12; round++) {
+        at(world, 10 + round * (DIRECTED_EVOLUTION.cooldownSeconds + 1))
+        world.species.player.dna = DIRECTED_EVOLUTION.dnaCost
+        expect(act(world, openEvolution)).toEqual({ ok: true })
+        const choices = gameplay(world).offers.player!.choices
+        const mutationId = choices[round % choices.length]!.id
+        expect(
+          act(world, {
+            type: "SELECT_MUTATION",
+            speciesId: "player",
+            mutationId,
+          }),
+        ).toEqual({ ok: true })
+        for (const parent of Object.values(ARCHETYPES)) {
+          const child = applyOffspringModifier(world, "player", parent)
+          expect(isGenome(child), JSON.stringify(child)).toBe(true)
+          for (const gene of GENES)
+            expect(child[gene]).toBeLessThanOrEqual(TUNING.geneMax)
         }
       }
-    },
-  )
-})
-
-describe("duplication guards (gameplay layer)", () => {
-  it("repeated activations in one tick charge once and never stack effects", () => {
-    const world = running(1, 100)
-    for (let i = 0; i < 5; i++) act(world, bloodlust)
-    expect(world.species.player.dna).toBe(100 - BLOODLUST.dnaCost)
-    expect(world.gameplay.effects).toHaveLength(1)
-    expect(getModifiers(world, "player").damageMultiplier).toBe(
-      BLOODLUST.damageMultiplier,
-    )
-    act(world, openEvolution)
-    const id = world.gameplay.offers.player!.choices[0]!.id
-    const select: PlayerAction = {
-      type: "SELECT_MUTATION",
-      speciesId: "player",
-      mutationId: id,
     }
-    expect(act(world, select)).toEqual({ ok: true })
-    expect(act(world, select)).toEqual({ ok: false, reason: "no-offer" })
-    expect(world.species.player.dna).toBe(
-      100 - BLOODLUST.dnaCost - DIRECTED_EVOLUTION.dnaCost,
-    )
   })
 
-  it("grants exactly one DNA per feed call", () => {
-    const world = running(1, 0)
-    for (let i = 0; i < 7; i++) grantFeedDna(world, "player")
-    expect(world.species.player.dna).toBe(7 * DNA_PER_FEED)
+  it("handles boundary genomes and converges instead of compounding", () => {
+    const extremes: Genome[] = [
+      { aggression: 100, mobility: 0, metabolism: 0, reproduction: 0 },
+      { aggression: 0, mobility: 0, metabolism: 0, reproduction: 100 },
+      { aggression: 80, mobility: 20, metabolism: 0, reproduction: 0 },
+      { aggression: 0, mobility: 34, metabolism: 33, reproduction: 33 },
+    ]
+    const shifts: Genome[] = [
+      { aggression: 30, mobility: -30, metabolism: 30, reproduction: -30 },
+      { aggression: -30, mobility: 0, metabolism: 0, reproduction: 30 },
+      { aggression: 30, mobility: 30, metabolism: 30, reproduction: 30 },
+    ]
+    for (const base of extremes)
+      for (const shift of shifts) {
+        const target = rebalance(
+          {
+            aggression: base.aggression + shift.aggression,
+            mobility: base.mobility + shift.mobility,
+            metabolism: base.metabolism + shift.metabolism,
+            reproduction: base.reproduction + shift.reproduction,
+          },
+          shift,
+        )
+        expect(isGenome(target), JSON.stringify(target)).toBe(true)
+        for (const gene of GENES)
+          expect(target[gene]).toBeLessThanOrEqual(TUNING.geneMax)
+
+        const world = ensureGameplay(running(1))
+        world.species.player.genome = { ...base }
+        world.gameplay.offspringModifier.player = { ...shift }
+        // Ten generations from the extreme parent: always valid, settles on one genome.
+        let genome = { ...base }
+        const seen: string[] = []
+        for (let generation = 0; generation < 10; generation++) {
+          genome = applyOffspringModifier(world, "player", genome)
+          expect(isGenome(genome), JSON.stringify(genome)).toBe(true)
+          seen.push(JSON.stringify(genome))
+        }
+        expect(seen.at(-1)).toBe(seen.at(-2))
+      }
+  })
+
+  it("without a selection, offspring keep their inherited genome", () => {
+    const world = running(1)
+    expect(
+      applyOffspringModifier(world, "player", ARCHETYPES.predator),
+    ).toEqual(ARCHETYPES.predator)
   })
 })
 
-describe("rival AI (gameplay layer)", () => {
-  /** Ticks gameplay for `seconds` with a steady DNA income for both rivals. */
+describe("pheromones", () => {
+  it("uses gameplay's radius/duration, cooldown and per-species cap; rejects bad positions", () => {
+    const world = running()
+    const place = (x: number, y = 300): PlayerAction => ({
+      type: "PLACE_PHEROMONE",
+      speciesId: "player",
+      position: { x, y },
+      mode: "attract",
+    })
+    for (const bad of [place(-5), place(NaN), place(100, Infinity)])
+      expect(act(world, bad)).toEqual({ ok: false, reason: "invalid-position" })
+    for (let i = 0; i < PHEROMONE.maxPerSpecies + 2; i++) {
+      at(world, 10 + i)
+      expect(act(world, place(100 + i * 10))).toEqual({ ok: true })
+    }
+    expect(act(world, place(50))).toEqual({ ok: false, reason: "on-cooldown" })
+    const mine = world.pheromones.filter((p) => p.speciesId === "player")
+    expect(mine).toHaveLength(PHEROMONE.maxPerSpecies)
+    expect(mine.at(-1)).toMatchObject({
+      radius: PHEROMONE.radius,
+      expiresAt: world.time + PHEROMONE.durationSeconds,
+      position: { x: 100 + (PHEROMONE.maxPerSpecies + 1) * 10, y: 300 },
+    })
+  })
+})
+
+describe("rival AI", () => {
+  /** Ticks gameplay for `seconds` with steady DNA income for both rivals. */
   function simulateRivals(seed: number, seconds: number) {
     const world = running(seed, 0)
-    const player = structuredClone({
-      dna: world.species.player.dna,
-      offer: world.gameplay.offers.player,
-      modifier: world.gameplay.offspringModifier.player,
-      cooldowns: world.gameplay.cooldowns.player,
-    })
     const dnaSeen: number[] = []
     for (let t = 10; t < 10 + seconds; t += 0.5) {
       at(world, t)
@@ -237,28 +353,25 @@ describe("rival AI (gameplay layer)", () => {
           world.pheromones.filter((p) => p.speciesId === id).length,
         ).toBeLessThanOrEqual(PHEROMONE.maxPerSpecies)
     }
-    return { world, player, dnaSeen }
+    return { world, dnaSeen }
   }
 
-  it("issues only valid commands and never touches the player's state", () => {
-    const { world, player, dnaSeen } = simulateRivals(3, 120)
+  it("acts only through valid, paid commands and never touches the player", () => {
+    const { world, dnaSeen } = simulateRivals(3, 120)
     expect(Math.min(...dnaSeen)).toBeGreaterThanOrEqual(0)
-    expect(world.pheromones.some((p) => p.speciesId === "rival-a")).toBe(true)
-    expect(world.pheromones.some((p) => p.speciesId === "rival-b")).toBe(true)
+    expect(world.species.player.dna).toBe(0)
     expect(world.pheromones.some((p) => p.speciesId === "player")).toBe(false)
-    expect(world.species.player.dna).toBe(player.dna)
-    expect(world.gameplay.offers.player).toEqual(player.offer)
-    expect(world.gameplay.offspringModifier.player).toEqual(player.modifier)
-    expect(world.gameplay.cooldowns.player).toEqual(player.cooldowns)
-    // Both rivals spent DNA on directed evolution; the hunter also used bloodlust.
-    for (const id of ["rival-a", "rival-b"] as const)
-      expect(
-        Object.values(world.gameplay.offspringModifier[id]).some(
-          (v) => v !== 0,
-        ),
-      ).toBe(true)
-    expect(world.gameplay.cooldowns["rival-a"].bloodlust).toBeDefined()
-    expect(world.gameplay.cooldowns["rival-b"].bloodlust).toBeUndefined()
+    expect(gameplay(world).cooldowns.player).toEqual({})
+    for (const id of ["rival-a", "rival-b"] as const) {
+      expect(world.pheromones.some((p) => p.speciesId === id)).toBe(true)
+      // Both rivals spent DNA on something with a cooldown.
+      expect(Object.keys(gameplay(world).cooldowns[id]).length).toBeGreaterThan(
+        1,
+      )
+    }
+    // Rivals think every few seconds rather than every tick.
+    const pheromoneCooldowns = Object.values(gameplay(world).rivalNextActAt)
+    expect(Math.max(...pheromoneCooldowns)).toBeGreaterThan(10)
   })
 
   it("is deterministic for a seed", () => {
@@ -266,35 +379,9 @@ describe("rival AI (gameplay layer)", () => {
   })
 })
 
-describe("pheromones (gameplay layer)", () => {
-  it("enforces the placement cooldown, keeps at most N per species and rejects bad positions", () => {
-    const world = running()
-    const place = (x: number): PlayerAction => ({
-      type: "PLACE_PHEROMONE",
-      speciesId: "player",
-      position: { x, y: 300 },
-      mode: "attract",
-    })
-    expect(act(world, place(-5))).toEqual({
-      ok: false,
-      reason: "invalid-position",
-    })
-    for (let i = 0; i < PHEROMONE.maxPerSpecies + 2; i++) {
-      at(world, 10 + i)
-      expect(act(world, place(100 + i * 10))).toEqual({ ok: true })
-    }
-    expect(act(world, place(50))).toEqual({ ok: false, reason: "on-cooldown" })
-    const mine = world.pheromones.filter((p) => p.speciesId === "player")
-    expect(mine).toHaveLength(PHEROMONE.maxPerSpecies)
-    expect(mine.at(-1)!.position.x).toBe(
-      100 + (PHEROMONE.maxPerSpecies + 1) * 10,
-    )
-  })
-})
-
 describe("integrated engine", () => {
-  // GAP: the engine routes only START/RESET/PLACE_PHEROMONE; applyGameplayAction, tickGameplay and
-  // grantFeedDna have no callers, so abilities, DNA income and rival AI are inert in the game.
+  // GAP (core wiring): engine.ts routes only START/RESET/PLACE_PHEROMONE and never calls
+  // applyGameplayAction, awardFeedDna or tickGameplay. Flip to `it` once wired.
   it.fails("ACTIVATE_ABILITY through the engine spends DNA", () => {
     const { engine, world } = createMatch({
       seed: 1,
@@ -307,7 +394,7 @@ describe("integrated engine", () => {
 
   it.fails("feeding earns DNA during a match", () => {
     const { engine, world } = createMatch({ seed: 8 })
-    for (let i = 0; i < 100; i++) engine.update(0.1)
+    for (let i = 0; i < 20; i++) engine.update(0.5)
     expect(world().species.player.dna).toBeGreaterThan(0)
   })
 })

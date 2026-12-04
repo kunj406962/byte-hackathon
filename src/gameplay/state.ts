@@ -1,19 +1,10 @@
 import { SPECIES_IDS } from "../core/constants"
 import type { Genome, SpeciesId, WorldState } from "../core/types"
 
-export interface ActiveEffect {
-  id: string
-  speciesId: SpeciesId
-  kind: "bloodlust"
-  expiresAt: number
-  damageMultiplier: number
-  energyCostMultiplier: number
-}
-
 export interface MutationChoice {
   id: string
   label: string
-  /** Gene point shifts applied to future offspring only. */
+  /** Zero-sum gene shift toward which future offspring are steered. */
   delta: Partial<Genome>
 }
 
@@ -22,16 +13,19 @@ export interface MutationOffer {
   expiresAt: number
 }
 
-/** Everything gameplay owns. Lives at `world.gameplay`; only src/gameplay writes it. */
+/**
+ * Everything gameplay owns. Lives at `world.gameplay` and is attached lazily, so a fresh world from
+ * START/RESET always starts with fresh gameplay state. DNA itself lives in `world.species[id].dna`;
+ * timed biology (bloodlust, toxic bloom, pheromones) lives in core's `world.effects` / `pheromones`.
+ */
 export interface GameplayState {
   /** species -> cooldown key -> match-clock second at which it is ready again */
   cooldowns: Record<SpeciesId, Record<string, number>>
-  effects: ActiveEffect[]
   offers: Record<SpeciesId, MutationOffer | null>
-  /** Cumulative gene shifts the simulation adds to every newborn of that species. */
+  /** Cumulative directed-evolution shift; newborns are steered toward species genome + shift. */
   offspringModifier: Record<SpeciesId, Genome>
   rivalNextActAt: Record<SpeciesId, number>
-  /** Monotonic counter for unique ids and seeded choices. */
+  /** Monotonic counter for seeded choices. */
   counter: number
 }
 
@@ -47,7 +41,6 @@ function perSpecies<T>(make: () => T): Record<SpeciesId, T> {
 export function createGameplayState(): GameplayState {
   return {
     cooldowns: perSpecies(() => ({})),
-    effects: [],
     offers: perSpecies(() => null),
     offspringModifier: perSpecies(() => ({
       aggression: 0,
@@ -58,4 +51,18 @@ export function createGameplayState(): GameplayState {
     rivalNextActAt: perSpecies(() => 2),
     counter: 0,
   }
+}
+
+/** Attaches gameplay state on first use. Call only on a writable world (inside changeWorld). */
+export function ensureGameplay(world: WorldState): GameplayWorld {
+  const target = world as Partial<GameplayWorld> & WorldState
+  target.gameplay ??= createGameplayState()
+  return target as GameplayWorld
+}
+
+const EMPTY = Object.freeze(createGameplayState())
+
+/** Read-only access for views and checks; never mutates (safe on frozen snapshots). */
+export function gameplayOf(world: WorldState): Readonly<GameplayState> {
+  return (world as Partial<GameplayWorld>).gameplay ?? EMPTY
 }
