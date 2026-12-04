@@ -15,7 +15,10 @@ export interface PlayerInputOptions {
 }
 
 /** Call it to unbind; `armToxicBloom` makes the next left click place Toxic Bloom. */
-export type PlayerInput = (() => void) & { armToxicBloom: () => void }
+export type PlayerInput = (() => void) & {
+  armToxicBloom: () => void
+  cancelTargeting: () => void
+}
 
 /** Client pixels -> arena logical coords (origin bottom-left, y up). Works with proportional CSS scaling. */
 export function pointerToArena(
@@ -108,5 +111,8 @@ export function bindPlayerInput({
     canvas.removeEventListener("contextmenu", onContextMenu)
     window.removeEventListener("keydown", onKeyDown)
   }
-  return Object.assign(unbind, { armToxicBloom: () => setTargeting(true) })
+  return Object.assign(unbind, {
+    armToxicBloom: () => setTargeting(true),
+    cancelTargeting: () => setTargeting(false),
+  })
 }
