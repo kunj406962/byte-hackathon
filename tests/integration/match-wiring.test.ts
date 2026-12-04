@@ -51,6 +51,7 @@ it("routes a scaled Canvas click through the Forge pointer event to gameplay coo
 
 it("shows actual Forge populations and resets the same match through the HUD", () => {
   const hud = document.createElement("div")
+  document.body.append(hud)
   const renderHud = createHud(hud, (action) =>
     dispatchPlayerAction(engine, action),
   )
@@ -79,6 +80,7 @@ it("shows actual Forge populations and resets the same match through the HUD", (
   expect(world().match.phase).toBe("setup")
   expect(elapsed()).toBe("3:00")
   expect(population()).toEqual(Array(3).fill(STARTING_POPULATION))
+  hud.remove()
 })
 
 it("publishes consumed nutrients once through the Forge event gameplay uses", () => {

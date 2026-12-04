@@ -1,5 +1,6 @@
 import { createRng } from "@inglorious/utils/math/rng.js"
 
+import { applyOffspringModifier } from "../gameplay/evolution"
 import { ARENA, POPULATION_LIMIT, TUNING } from "./constants"
 import { mutate, phenotype, type Rng } from "./genetics"
 import type {
@@ -224,11 +225,23 @@ function decide(world: WorldState, o: Organism, bloodlust: number) {
   const power = traits.damage * (1 + bloodlust) * (o.health + allyHealth * 0.5)
   const outmatched = threat > power * 1.3
   const bold = enemy && !outmatched && !wounded
+  // Mobbing: an enemy close to my group (not just to me) is worth fighting when I have company.
+  const near = (p: Point) =>
+    dist2(p, enemy?.position ?? p) < TUNING.combat.defendRange ** 2
+  const groupCentre = {
+    x: o.position.x + o.flock.x,
+    y: o.position.y + o.flock.y,
+  }
+  const threatened =
+    enemy &&
+    (near(o.position) ||
+      (friends >= TUNING.swarm.mobAllies && near(groupCentre)))
   const attract = world.pheromones.find(
     (p) =>
       p.speciesId === o.speciesId &&
       p.mode === "attract" &&
-      dist2(o.position, p.position) < (p.radius * 2) ** 2,
+      dist2(o.position, p.position) <
+        Math.max(p.radius * 2, TUNING.pheromone.recruit) ** 2,
   )
 
   // Utility AI: highest score wins.
@@ -240,11 +253,7 @@ function decide(world: WorldState, o: Organism, bloodlust: number) {
       bold ? traits.aggression * 1.6 + bloodlust + hunger * 0.3 : 0,
       enemy?.id ?? null,
     ],
-    [
-      "defend",
-      bold && enemyD2 < TUNING.combat.defendRange ** 2 ? 0.7 : 0,
-      enemy?.id ?? null,
-    ],
+    ["defend", bold && threatened ? 0.7 : 0, enemy?.id ?? null],
     [
       "flee",
       enemy && !bold ? 0.5 + (1 - traits.aggression) * 0.9 : 0,
@@ -320,6 +329,12 @@ function move(
       Math.hypot(target.x - o.position.x, target.y - o.position.y) || 1
     dx = (sign * (target.x - o.position.x)) / len
     dy = (sign * (target.y - o.position.y)) / len
+    // Retreat toward the swarm so prey regroup into a defensible cluster.
+    const flockLen = Math.hypot(o.flock.x, o.flock.y)
+    if (o.behavior === "flee" && flockLen > 1) {
+      dx += (o.flock.x / flockLen) * TUNING.swarm.retreatToGroup
+      dy += (o.flock.y / flockLen) * TUNING.swarm.retreatToGroup
+    }
   } else {
     o.heading += rng.randomBinomial() * steer.wanderTurn * dt
     dx = Math.cos(o.heading)
@@ -403,7 +418,7 @@ function interact(
   o.reproduceCooldown = Math.max(0, o.reproduceCooldown - dt)
   const counters = world.counters[o.speciesId]
 
-  // Bites are capped by the nutrient's remainder and free capacity: no waste, no duplication.
+  // Bites are capped by the nutrient's remainder and free capacity.
   const food = nutrients.get(o.targetId ?? "")
   const reach = TUNING.radius + TUNING.nutrient.reach
   if (
@@ -411,14 +426,18 @@ function interact(
     food.energy > 0 &&
     dist2(o.position, food.position) <= reach * reach
   ) {
+    // Undigested energy is lost, never duplicated.
+    const digestion = food.corpse
+      ? 1
+      : 1 - TUNING.diet.plantPenalty * traits.aggression
     const eaten = Math.min(
       TUNING.nutrient.biteRate * dt,
       food.energy,
-      traits.maxEnergy - o.energy,
+      (traits.maxEnergy - o.energy) / digestion,
     )
     if (eaten > 0) {
       food.energy -= eaten
-      o.energy += eaten
+      o.energy += eaten * digestion
       counters.energyEaten += eaten
       // One feed event per nutrient, to whoever finishes it.
       if (food.energy <= 0) {
@@ -488,7 +507,12 @@ function divide(
     if (o.speciesId === parent.speciesId && o.health > 0) kin++
   if (kin >= TUNING.speciesLimit) return false
 
-  const genome = mutate(parent.genome, rng, bias)
+  // Random mutation, then the species' directed-evolution pull (budget-safe, non-compounding).
+  const genome = applyOffspringModifier(
+    world,
+    parent.speciesId,
+    mutate(parent.genome, rng, bias),
+  )
   const childTraits = phenotype(genome)
   const childEnergy = Math.min(
     parent.energy * TUNING.reproduction.childShare,
@@ -547,6 +571,7 @@ function cleanup(world: WorldState, byId: Lookup<Organism>) {
       id: `n${world.nextId++}`,
       position: { ...o.position },
       energy: TUNING.combat.corpseBase + o.energy * TUNING.combat.corpseShare,
+      corpse: true,
     })
   }
   world.organisms = living

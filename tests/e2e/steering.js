@@ -2,7 +2,7 @@
 // prettier-ignore
 async (page) => {
   await page.clock.install()
-  const goal = { x: 230 / 800, y: 0.5 }
+  const goal = { x: 430 / 800, y: 1 - 165 / 600 }
   async function sample(button) {
     await page.reload()
     const start = page.getByRole("button", { name: /^start (preview|match)$/i })
