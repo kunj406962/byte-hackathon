@@ -91,8 +91,10 @@ export const TUNING = {
     wanderTurn: 9,
     edge: 30,
   },
-  // recruit: how far an attract marker is smelled, so a click away from the swarm still rallies it.
-  pheromone: { radius: 120, seconds: 8, recruit: 320 },
+  // recruit: an attract marker is smelled arena-wide (1000 px = the diagonal), so a click anywhere
+  // rallies the colony. At 320 px a far click moved nothing (504 vs 508 px control); at 1000 the colony
+  // closes to 267 px in 16 s with no starvation. Rivals never place attract markers.
+  pheromone: { radius: 120, seconds: 8, recruit: 1000 },
   mitosisMinShare: 0.45,
   // Swarm tactics: fleeing organisms pull toward friends; friends mob enemies near the group.
   swarm: { retreatToGroup: 1.2, mobAllies: 2 },
