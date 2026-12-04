@@ -1,8 +1,10 @@
 // Run: SWARM_BALANCE=1 [SWARM_SEEDS=20] pnpm vitest run tests/benchmarks/balance.test.ts
+// Try a tuning change without editing src/core (this process only):
+//   SWARM_TUNING='{"health":{"reproduction":-10}}' SWARM_BALANCE=1 pnpm vitest run tests/benchmarks/balance.test.ts
 /* eslint-disable no-console -- report runners print their results */
 import { describe, it } from "vitest"
 
-import { GENES, SPECIES_IDS } from "@/core/constants"
+import { GENES, SPECIES_IDS, TUNING } from "@/core/constants"
 import type { Genome, SpeciesId } from "@/core/types"
 
 import {
@@ -12,6 +14,25 @@ import {
 } from "../../scripts/simulation/harness"
 
 const SEEDS = Number(process.env.SWARM_SEEDS ?? 12)
+
+function override(
+  target: Record<string, unknown>,
+  patch: Record<string, unknown>,
+) {
+  for (const [key, value] of Object.entries(patch)) {
+    if (!(key in target)) throw new Error(`Unknown TUNING key ${key}`)
+    if (typeof value === "object" && value !== null)
+      override(
+        target[key] as Record<string, unknown>,
+        value as Record<string, unknown>,
+      )
+    else target[key] = value
+  }
+}
+if (process.env.SWARM_TUNING) {
+  override(TUNING, JSON.parse(process.env.SWARM_TUNING))
+  console.log("TUNING override:", process.env.SWARM_TUNING)
+}
 type Name = keyof typeof ARCHETYPES
 const names = Object.keys(ARCHETYPES) as Name[]
 
@@ -24,7 +45,10 @@ function summarize(
   const wins: Record<string, number> = {}
   for (const r of reports) {
     if (r.winnerIds.length !== 1) wins.draw = (wins.draw ?? 0) + 1
-    else wins[slots[r.winnerIds[0]]] = (wins[slots[r.winnerIds[0]]] ?? 0) + 1
+    else {
+      const key = slots[r.winnerIds[0]] ?? r.winnerIds[0]
+      wins[key] = (wins[key] ?? 0) + 1
+    }
   }
   const mean = (f: (r: MatchReport) => number) =>
     +(reports.reduce((s, r) => s + f(r), 0) / reports.length).toFixed(1)
@@ -119,6 +143,23 @@ describe.runIf(process.env.SWARM_BALANCE)("seeded balance runs", () => {
         SPECIES_IDS.map((id) => [id, id]),
       ) as Record<SpeciesId, string>
       summarize(trio.join(" vs "), reports, identity, false)
+    }
+  }, 600_000)
+
+  it("mirror matches isolate spawn-slot bias", () => {
+    for (const name of ["balanced", "predator"] as const) {
+      const genome = ARCHETYPES[name]
+      const reports = Array.from({ length: SEEDS }, (_, seed) =>
+        runMatch({
+          seed: seed + 1,
+          genome,
+          rivals: { "rival-a": genome, "rival-b": genome },
+        }),
+      )
+      const identity = Object.fromEntries(
+        SPECIES_IDS.map((id) => [id, id]),
+      ) as Record<SpeciesId, string>
+      summarize(`mirror ${name} x3`, reports, identity)
     }
   }, 600_000)
 })
