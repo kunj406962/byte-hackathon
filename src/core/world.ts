@@ -21,17 +21,19 @@ import type {
 } from "./types"
 
 const PREVIEW_SEED = 1
-const SPAWN_RADIUS = 200
-// Equilateral triangle around the centre: every colony is equally far from the other two.
-const SPAWNS: Record<SpeciesId, Point> = {
-  player: { x: ARENA.width / 2 - SPAWN_RADIUS, y: ARENA.height / 2 },
+const SPAWN_CENTRE = { x: ARENA.width / 2, y: 345 }
+const SPAWN_RADIUS = 180
+// Equilateral triangle (312 px sides) with every colony 165 px from its nearest wall.
+// Equal wall clearance, not just equal spacing, removes the slot bias seen in mirror matches.
+export const SPAWNS: Record<SpeciesId, Point> = {
+  player: { x: SPAWN_CENTRE.x, y: SPAWN_CENTRE.y - SPAWN_RADIUS },
   "rival-a": {
-    x: ARENA.width / 2 + SPAWN_RADIUS / 2,
-    y: ARENA.height / 2 + (SPAWN_RADIUS * Math.sqrt(3)) / 2,
+    x: SPAWN_CENTRE.x + (SPAWN_RADIUS * Math.sqrt(3)) / 2,
+    y: SPAWN_CENTRE.y + SPAWN_RADIUS / 2,
   },
   "rival-b": {
-    x: ARENA.width / 2 + SPAWN_RADIUS / 2,
-    y: ARENA.height / 2 - (SPAWN_RADIUS * Math.sqrt(3)) / 2,
+    x: SPAWN_CENTRE.x - (SPAWN_RADIUS * Math.sqrt(3)) / 2,
+    y: SPAWN_CENTRE.y + SPAWN_RADIUS / 2,
   },
 }
 
