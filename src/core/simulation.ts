@@ -250,7 +250,11 @@ function decide(world: WorldState, o: Organism, bloodlust: number) {
     ["forage", food ? 0.3 + hunger * 1.2 : 0, food?.id ?? null],
     [
       "hunt",
-      bold ? traits.aggression * 1.6 + bloodlust + hunger * 0.3 : 0,
+      bold
+        ? traits.aggression * 1.6 +
+          bloodlust * TUNING.bloodlust.hunt +
+          hunger * 0.3
+        : 0,
       enemy?.id ?? null,
     ],
     ["defend", bold && threatened ? 0.7 : 0, enemy?.id ?? null],
