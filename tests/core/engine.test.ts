@@ -251,13 +251,15 @@ describe("gameplay wiring", () => {
 
   it("lets rival AI act through the same action pipeline", () => {
     const engine = runningEngine(4)
-    run(engine, 20)
-    const world = state(engine)
-    const rivalSignals = world.pheromones.filter(
-      (p) => p.speciesId !== "player",
-    )
-    expect(rivalSignals.length).toBeGreaterThan(0)
-    expect(world.gameplay.rivalNextActAt["rival-a"]).toBeGreaterThan(2)
+    // Markers expire after a few seconds, so record any rival marker seen during the run.
+    const rivalMarkers = new Set<string>()
+    for (let t = 0; t < 30; t += 0.25) {
+      engine.update(0.25)
+      for (const p of state(engine).pheromones)
+        if (p.speciesId !== "player") rivalMarkers.add(p.id)
+    }
+    expect(rivalMarkers.size).toBeGreaterThan(0)
+    expect(state(engine).gameplay.rivalNextActAt["rival-a"]).toBeGreaterThan(2)
   })
 
   it("replays a match with gameplay deterministically", () => {

@@ -85,12 +85,15 @@ describe("gameplay on the live simulation (engine contract)", () => {
   it("rivals earn and spend DNA on real abilities and steer with pheromones", () => {
     const world = start(4)
     play(world, 90)
+    const used = { "rival-a": [] as string[], "rival-b": [] as string[] }
     for (const id of ["rival-a", "rival-b"] as const) {
-      const spentOn = Object.keys(gameplay(world).cooldowns[id])
-      expect(spentOn).toContain("pheromone")
-      expect(spentOn.length, `${id} used ${spentOn}`).toBeGreaterThan(1)
+      used[id] = Object.keys(gameplay(world).cooldowns[id])
+      const abilities = used[id].filter((key) => key !== "pheromone")
+      expect(abilities.length, `${id} used ${used[id]}`).toBeGreaterThan(0)
       expect(world.species[id].dna).toBeLessThan(world.counters[id].feeds)
     }
+    // Rivals mark only to retreat (b3d83f8), so the outmatched one steers; a strong hunter may not need to.
+    expect([...used["rival-a"], ...used["rival-b"]]).toContain("pheromone")
   })
 
   it("bloodlust raises the player's kills on the same seeds", () => {
