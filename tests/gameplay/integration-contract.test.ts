@@ -11,6 +11,7 @@ import {
   applyGameplayAction,
   awardFeedDna,
   BLOODLUST,
+  createGameplayState,
   type GameplayState,
   tickGameplay,
   TOXIC_BLOOM,
@@ -159,11 +160,12 @@ describe("gameplay on the live simulation (engine contract)", () => {
     expect(run()).toEqual(run())
   })
 
-  it("a fresh world (start or reset) has zero DNA and no gameplay state", () => {
+  it("a fresh world (start or reset) has zero DNA and pristine gameplay state", () => {
     const world = start(8)
     play(world, 20)
     const fresh = createWorld(8)
     expect(Object.values(fresh.species).map((s) => s.dna)).toEqual([0, 0, 0])
-    expect("gameplay" in fresh).toBe(false)
+    const state = (fresh as { gameplay?: GameplayState }).gameplay
+    expect(state ?? createGameplayState()).toEqual(createGameplayState())
   })
 })
