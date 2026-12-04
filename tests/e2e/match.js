@@ -55,11 +55,12 @@ async (page) => {
   if (result !== expected)
     throw new Error(`Expected "${expected}", got "${result}"`)
 
-  await reset.click()
+  const replay = page.getByRole("button", { name: "Play again" })
+  await (await replay.count() ? replay : reset).click()
   await start.waitFor()
   if (
     (await timer.innerText()) !== "3:00" ||
-    (await liveResult.innerText()) !== ""
+    ((await liveResult.count()) && (await liveResult.innerText()) !== "")
   ) {
     throw new Error("Reset retained the previous timer or result")
   }

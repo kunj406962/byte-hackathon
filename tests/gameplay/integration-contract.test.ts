@@ -2,8 +2,9 @@
 // real core simulation, so gameplay effects are verified before the engine is wired.
 import { describe, expect, it } from "vitest"
 
-import { MATCH_SECONDS } from "@/core/constants"
+import { MATCH_SECONDS, TUNING } from "@/core/constants"
 import type { PlayerAction } from "@/core/events"
+import { phenotype } from "@/core/genetics"
 import { advanceWorld } from "@/core/simulation"
 import type { Genome, WorldState } from "@/core/types"
 import { createWorld } from "@/core/world"
@@ -90,32 +91,52 @@ describe("gameplay on the live simulation (engine contract)", () => {
       used[id] = Object.keys(gameplay(world).cooldowns[id])
       const abilities = used[id].filter((key) => key !== "pheromone")
       expect(abilities.length, `${id} used ${used[id]}`).toBeGreaterThan(0)
-      expect(world.species[id].dna).toBeLessThan(world.counters[id].feeds)
+      expect(world.species[id].dna).toBeLessThan(
+        Math.floor(world.counters[id].feeds / FEEDS_PER_DNA),
+      )
     }
     // Rivals mark only to retreat (b3d83f8), so the outmatched one steers; a strong hunter may not need to.
     expect([...used["rival-a"], ...used["rival-b"]]).toContain("pheromone")
   })
 
-  it("bloodlust raises the player's kills on the same seeds", () => {
-    let boosted = 0
-    let control = 0
-    const kills = (deaths: { cause: string; killer: string | null }[]) =>
-      deaths.filter((d) => d.cause === "combat" && d.killer === "player").length
-    for (const seed of [1, 2, 3, 4, 5, 6]) {
-      control += kills(play(start(seed), 40).deaths)
-      // Unlimited DNA isolates the ability; cooldown and duration still apply.
-      boosted += kills(
-        play(start(seed), 40, (w) => {
-          w.species.player.dna = 99
-          applyGameplayAction(w, playerAbility("bloodlust"))
-        }).deaths,
-      )
+  it("bloodlust increases damage in an otherwise identical encounter", () => {
+    function strike(boosted: boolean) {
+      const world = start(4)
+      const player = world.organisms.find((o) => o.speciesId === "player")!
+      const rival = world.organisms.find((o) => o.speciesId === "rival-a")!
+      world.organisms = [player, rival]
+      world.nutrients = []
+      // Both cells retain their intents until after the first tick.
+      player.seq = 0
+      player.position = { x: 400, y: 300 }
+      player.behavior = "hunt"
+      player.targetId = rival.id
+      player.attackCooldown = 0
+      rival.seq = 2
+      rival.position = { x: 416, y: 300 }
+      rival.behavior = "explore"
+      const before = rival.health
+      if (boosted) {
+        world.species.player.dna = BLOODLUST.dnaCost
+        expect(applyGameplayAction(world, playerAbility("bloodlust"))).toEqual({
+          ok: true,
+        })
+      }
+      update(world, TUNING.tick)
+      expect(rival.lastHarm).toBe("combat")
+      return {
+        damage: before - rival.health,
+        base: phenotype(player.genome).damage,
+      }
     }
-    console.warn(
-      `bloodlust (strength ${BLOODLUST.strength}, ${BLOODLUST.durationSeconds}s / ${BLOODLUST.cooldownSeconds}s): player kills ${boosted} vs ${control}`,
+
+    const control = strike(false)
+    const boosted = strike(true)
+    expect(control.damage).toBeGreaterThan(0)
+    expect(boosted.damage - control.damage).toBeCloseTo(
+      boosted.base * BLOODLUST.strength,
     )
-    expect(boosted).toBeGreaterThan(control)
-  }, 60_000)
+  })
 
   it("toxic bloom wounds rivals in the zone versus a same-seed control and spares the caster", () => {
     const health = (world: WorldState, id: string) =>

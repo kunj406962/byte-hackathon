@@ -819,6 +819,7 @@ kbd {
   #hud {
     position: static;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     margin-top: 12px;
   }
@@ -846,7 +847,8 @@ kbd {
     width: auto;
   }
 
-  .dock {
+  .dock,
+  .abilities {
     flex-wrap: wrap;
     justify-content: center;
   }
