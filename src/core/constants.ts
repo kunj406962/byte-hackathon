@@ -57,7 +57,7 @@ export const TUNING = {
   health: {
     base: 80,
     aggression: 60,
-    reproduction: -30,
+    reproduction: -10,
     starve: 10,
     regen: 3,
     regenCost: 0.6,
@@ -91,6 +91,13 @@ export const TUNING = {
     wanderTurn: 9,
     edge: 30,
   },
-  pheromone: { radius: 120, seconds: 8 },
+  // recruit: how far an attract marker is smelled, so a click away from the swarm still rallies it.
+  pheromone: { radius: 120, seconds: 8, recruit: 320 },
   mitosisMinShare: 0.45,
+  // Swarm tactics: fleeing organisms pull toward friends; friends mob enemies near the group.
+  swarm: { retreatToGroup: 1.2, mobAllies: 2 },
+  // Aggressive genomes digest plant nutrients poorly (corpses are digested fully).
+  diet: { plantPenalty: 0.3 },
+  // Prolific genomes have small bodies: cheaper upkeep, smaller energy store.
+  smallBody: { upkeep: 0.9, store: 0.35 },
 }
