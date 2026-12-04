@@ -1,5 +1,5 @@
 // All gameplay numbers live here so balancing after the first full match is a one-file job.
-import type { Ability, AbilityId } from "../core/types"
+import type { Ability, AbilityId, Genome } from "../core/types"
 import type { MutationChoice } from "./state"
 
 export const DNA_PER_FEED = 1
@@ -97,17 +97,31 @@ export const MUTATION_POOL: readonly MutationChoice[] = [
   },
 ]
 
-export const RIVAL_PROFILES = {
+export const RIVAL_PROFILES: Record<
+  "rival-a" | "rival-b",
+  {
+    style: "hunter" | "forager"
+    thinkSeconds: number
+    dnaReserve: number
+    abilities: readonly AbilityId[]
+    geneWeights: Genome
+  }
+> = {
   "rival-a": {
     style: "hunter",
     thinkSeconds: 3.5,
     dnaReserve: 0,
+    /** Abilities this rival may use; costs and cooldowns are the player's. */
+    abilities: ["bloodlust", "directed-evolution"],
     geneWeights: { aggression: 3, mobility: 1, metabolism: 0, reproduction: 0 },
   },
   "rival-b": {
     style: "forager",
     thinkSeconds: 4.5,
     dnaReserve: 6,
+    // Toxic bloom left out: in the forager's hands it wiped a passive player (final pop 1 vs 177
+    // without it over 6 seeds); mitosis + evolution stays near the no-AI baseline.
+    abilities: ["mitosis", "directed-evolution"],
     geneWeights: { aggression: 0, mobility: 0, metabolism: 2, reproduction: 3 },
   },
-} as const
+}
