@@ -70,7 +70,12 @@ describe("effect lifecycle", () => {
     expect(mine(world().pheromones)).toHaveLength(1)
     for (let t = 0; t < 0.3; t += 0.1) engine.update(0.1)
     expect(mine(world().effects)).toHaveLength(0)
-    for (let t = 0; t < PHEROMONE.durationSeconds; t += 0.1) engine.update(0.1)
+    // Gameplay's duration once the engine routes pheromones through it; core's before.
+    const lifetime = Math.max(
+      PHEROMONE.durationSeconds,
+      TUNING.pheromone.seconds,
+    )
+    for (let t = 0; t < lifetime; t += 0.1) engine.update(0.1)
     expect(mine(world().pheromones)).toHaveLength(0)
   })
 
