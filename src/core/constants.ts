@@ -93,4 +93,10 @@ export const TUNING = {
   },
   pheromone: { radius: 120, seconds: 8 },
   mitosisMinShare: 0.45,
+  // Swarm tactics: fleeing organisms pull toward friends; friends mob enemies near the group.
+  swarm: { retreatToGroup: 1.2, mobAllies: 2 },
+  // Aggressive genomes digest plant nutrients poorly (corpses are digested fully).
+  diet: { plantPenalty: 0.3 },
+  // Prolific genomes have small bodies: cheaper upkeep, smaller energy store.
+  smallBody: { upkeep: 0.9, store: 0.35 },
 }

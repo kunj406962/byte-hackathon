@@ -55,6 +55,8 @@ export interface Nutrient {
   id: string
   position: Point
   energy: number
+  /** Left by a dead organism; fully digestible by aggressive genomes. */
+  corpse?: boolean
 }
 
 export type PheromoneMode = "attract" | "repel"
