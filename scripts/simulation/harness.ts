@@ -12,6 +12,7 @@ import {
   SPECIES_IDS,
 } from "@/core/constants"
 import { createSimulationConfig, isGenome, readWorld } from "@/core/engine"
+import { phenotype } from "@/core/genetics"
 import type {
   Genome,
   Population,
@@ -25,8 +26,7 @@ export interface MatchSetup {
   seed: number
   /** Player genome, applied through the real world factory. */
   genome?: Genome
-  /** Rival overrides. shortcut: only copies genes onto spawned organisms, so spawn-time stats derived
-   * from genes (health, energy) keep the factory's values; upgrade when core exposes per-species spawn. */
+  /** Rival overrides, spawned through the real world factory. */
   rivals?: Partial<Record<Exclude<SpeciesId, "player">, Genome>>
   /** Total organisms at start, cloned round-robin from the spawned colonies (stress tests). */
   organisms?: number
@@ -38,12 +38,15 @@ export function createMatch(setup: MatchSetup) {
   const config = createSimulationConfig(setup.seed)
   const world = readWorld(config.entities as EntitiesState) as WorldState
   // Same factory START_MATCH uses; mutating in place keeps whichever entity shape core uses.
-  Object.assign(world, createMockWorld(setup.seed, setup.genome ?? BASE_GENOME))
-  for (const [id, genome] of Object.entries(setup.rivals ?? {})) {
-    world.species[id as SpeciesId].genome = { ...genome }
-    for (const organism of world.organisms)
-      if (organism.speciesId === id) organism.genome = { ...genome }
-  }
+  const genome = setup.genome ?? BASE_GENOME
+  const defaults = createMockWorld(setup.seed, genome).species
+  Object.assign(
+    world,
+    createMockWorld(setup.seed, genome, {
+      "rival-a": setup.rivals?.["rival-a"] ?? defaults["rival-a"].genome,
+      "rival-b": setup.rivals?.["rival-b"] ?? defaults["rival-b"].genome,
+    }),
+  )
   if (setup.organisms) scaleOrganisms(world, setup.organisms)
   world.match = { phase: "running", elapsedSeconds: 0 }
   setup.prepare?.(world)
@@ -106,6 +109,14 @@ export function checkInvariants(world: WorldSnapshot, allowOverCap = false) {
       violations.push(`${id} invalid generation ${generation}`)
     if (!isGenome(genome))
       violations.push(`${id} invalid genome ${JSON.stringify(genome)}`)
+    else {
+      // Epsilon absorbs float accumulation over thousands of ticks.
+      const { maxEnergy, maxHealth } = phenotype(genome)
+      if (energy > maxEnergy + 1e-6)
+        violations.push(`${id} energy ${energy} > max ${maxEnergy}`)
+      if (health > maxHealth + 1e-6)
+        violations.push(`${id} health ${health} > max ${maxHealth}`)
+    }
   }
   for (const nutrient of world.nutrients)
     if (!Number.isFinite(nutrient.energy) || nutrient.energy < 0)
