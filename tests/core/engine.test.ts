@@ -15,7 +15,7 @@ import {
   readWorld,
 } from "@/core/engine"
 import { PLAYER_ACTION_EVENT } from "@/core/events"
-import { countPopulation, createMockWorld } from "@/core/world"
+import { countPopulation, createMockWorld, findLeaders } from "@/core/world"
 import { dispatchPlayerAction } from "@/gameplay/controls"
 
 describe("SWARM simulation", () => {
@@ -62,7 +62,7 @@ describe("SWARM simulation", () => {
     expect(isGenome({ ...BASE_GENOME, unused: 0 })).toBe(false)
   })
 
-  it("applies queued start/reset actions and resolves a timed draw through Forge", () => {
+  it("applies queued start/reset actions and resolves the match through Forge", () => {
     const engine = createSimulation()
     const state = () => readWorld(engine.getState())
     const beforeStart = state()
@@ -71,8 +71,8 @@ describe("SWARM simulation", () => {
     genome.mobility = 1
     expect(state().match.phase).toBe("setup")
 
-    engine.update(1)
-    expect(state().match).toEqual({ phase: "running", elapsedSeconds: 1 })
+    engine.update(0.5)
+    expect(state().match).toEqual({ phase: "running", elapsedSeconds: 0.5 })
     expect(state().species.player.genome.mobility).toBe(30)
     expect(
       state().organisms.find(({ speciesId }) => speciesId === "player")?.genome
@@ -80,15 +80,22 @@ describe("SWARM simulation", () => {
     ).toBe(30)
     expect(beforeStart.match.phase).toBe("setup")
 
-    engine.update(MATCH_SECONDS)
-    expect(state().match).toMatchObject({
-      phase: "finished",
-      elapsedSeconds: MATCH_SECONDS,
-      result: { reason: "time", winnerIds: ["player", "rival-a", "rival-b"] },
-    })
+    run(engine, MATCH_SECONDS)
+    const { match } = state()
+    expect(match.phase).toBe("finished")
+    if (match.phase !== "finished") return
+    expect(match.result.winnerIds).toEqual(
+      findLeaders(countPopulation(state())),
+    )
+    expect(match.result.reason === "time").toBe(
+      match.elapsedSeconds === MATCH_SECONDS,
+    )
+    const frozen = state()
+    run(engine, 2)
+    expect(state()).toBe(frozen)
 
     dispatchPlayerAction(engine, { type: "RESET_MATCH" })
-    engine.update(1)
+    engine.update(0.5)
     expect(state()).toEqual(createMockWorld(42))
   })
 
@@ -106,29 +113,82 @@ describe("SWARM simulation", () => {
       genome: BASE_GENOME,
       seed: Infinity,
     })
-    engine.update(1)
+    engine.update(0.5)
     expect(match().phase).toBe("setup")
 
     dispatchPlayerAction(engine, { type: "START_MATCH", genome: BASE_GENOME })
-    engine.update(3)
+    run(engine, 3)
     dispatchPlayerAction(engine, { type: "START_MATCH", genome: BASE_GENOME })
-    engine.update(2)
-    expect(match()).toEqual({ phase: "running", elapsedSeconds: 5 })
+    run(engine, 2)
+    expect(match().phase).toBe("running")
+    expect(match().elapsedSeconds).toBeCloseTo(5, 9)
   })
 
   it("ends early when a single colony remains", () => {
     const config = createSimulationConfig()
-    const { world } = config.entities.swarm
-    world.match = { phase: "running", elapsedSeconds: 8 }
+    const { world } = config.entities.swarm.sim
+    world.match = { phase: "running", elapsedSeconds: 0 }
     world.organisms = world.organisms.filter(
       ({ speciesId }) => speciesId === "rival-a",
     )
     const engine = new Engine(config)
-    engine.update(1)
+    engine.update(0.5)
     expect(readWorld(engine.getState()).match).toMatchObject({
       phase: "finished",
-      elapsedSeconds: 9,
+      elapsedSeconds: 0.5,
       result: { reason: "elimination", winnerIds: ["rival-a"] },
     })
   })
+
+  it("places own-species pheromones only while running", () => {
+    const engine = createSimulation()
+    const pheromones = () => readWorld(engine.getState()).pheromones
+    const place = {
+      type: "PLACE_PHEROMONE",
+      speciesId: "player",
+      position: { x: 100, y: 100 },
+      mode: "attract",
+    } as const
+    dispatchPlayerAction(engine, place)
+    engine.update(0.1)
+    expect(pheromones()).toHaveLength(0)
+
+    dispatchPlayerAction(engine, { type: "START_MATCH", genome: BASE_GENOME })
+    engine.update(0.1)
+    dispatchPlayerAction(engine, place)
+    engine.notify(PLAYER_ACTION_EVENT, { ...place, mode: "glue" })
+    engine.notify(PLAYER_ACTION_EVENT, { ...place, position: { x: NaN, y: 1 } })
+    engine.update(0.1)
+    expect(pheromones()).toEqual([
+      expect.objectContaining({ speciesId: "player", mode: "attract" }),
+    ])
+  })
+
+  it("broadcasts feed, birth and death events through Forge", () => {
+    const heard = { organismFeed: 0, organismBirth: 0, organismDeath: 0 }
+    const config = createSimulationConfig(3)
+    const engine = new Engine(config, {
+      types: {
+        Listener: {
+          organismFeed: () => void heard.organismFeed++,
+          organismBirth: () => void heard.organismBirth++,
+          organismDeath: () => void heard.organismDeath++,
+        },
+      },
+      entities: { listener: { type: "Listener" } },
+    })
+    dispatchPlayerAction(engine, { type: "START_MATCH", genome: BASE_GENOME })
+    run(engine, 60)
+    const { counters } = readWorld(engine.getState())
+    const total = (key: "feeds" | "births" | "deaths") =>
+      Object.values(counters).reduce((sum, c) => sum + c[key], 0)
+    expect(heard.organismFeed).toBe(total("feeds"))
+    expect(heard.organismBirth).toBe(total("births"))
+    expect(heard.organismDeath).toBe(total("deaths"))
+    expect(heard.organismFeed).toBeGreaterThan(0)
+  })
 })
+
+function run(engine: { update: (dt: number) => void }, seconds: number) {
+  for (let t = 0; t < seconds - 1e-9; t += 0.25) engine.update(0.25)
+}
