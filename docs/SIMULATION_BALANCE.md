@@ -60,7 +60,10 @@ Across every run:
 ## Findings
 
 1. **Predator dominates (P1).** With slots rotated it wins 63–71% of three-way matches. Colonizer wins 1–2 of 24. Reproduction-heavy genomes die mostly to combat: colonizer deaths are 41.6 against 27.4 births. This confirms the "weakest strategy" note in `docs/SIMULATION.md` with 3× the sample.
-2. **The spawn layout favours the player when colonies are aggressive (P1).** Rival spawns are 250 px apart, while the player is about 419 px from each. In the predator mirror the player wins 14/24 against a fair 8 (χ² ≈ 7.0, p ≈ 0.03). The balanced mirror shows no significant bias. Because the rivals fight each other first, predator win rates measured from the player slot are inflated.
+2. **The spawn layout favours the player through wall clearance (P1).** _Corrected: an earlier version blamed pairwise distance, which came from the foundation's old coordinates. The committed spawns are already an equilateral triangle (radius 200)._ The player spawns 200 px from the nearest wall and both rivals only 127 px. Predator mirror: the player wins 14/24 against a fair 8 (χ² ≈ 7.0, p ≈ 0.03). Isolating the causes over 24 seeds:
+   - Reversing the update order (rival-b first) only partly helps: predator mirror goes to 10/5/8 and balanced to 12/8/4.
+   - Rotating the triangle to equalise territory makes it worse the other way. The top colony, 120 px from a wall, wins 2/24.
+   - Equal 165 px wall clearance for every colony gives **10/7/7** (predator) and **9/7/8** (balanced). Both are fair (χ² 0.75 and 0.25).
 3. **Evolution is barely visible in 3 minutes (P2).** About 4 generations and about 1.5 points of drift per species. Shortening the reproduction cooldown (14→9 s) did not raise the maximum generation (4.0→4.1), so the energy threshold is the binding limit, not the cooldown.
 4. **Matches almost always go to time (info).** Elimination ends only 0–17% of matches, and the first extinction, when one happens, comes at about 140–170 s.
 
@@ -78,7 +81,7 @@ Across every run:
 These are suggestions only. No constants were changed.
 
 1. Set `TUNING.health.reproduction` from `-30` to `-10`. It is the only single knob tested that brings colonizer into contention without making predator useless (predator still wins 8–12 of 24).
-2. Decide whether the player's spawn advantage is intended. If it is not, use an equilateral layout around the centre, for example player `(190,300)`, rival-a `(505,482)` and rival-b `(505,118)`. That puts every pair about 364 px apart and stays inside the arena with the 60 px spread. Re-run the mirror test afterwards.
+2. Give every colony the same wall clearance. Measured fair layout: an equilateral triangle with radius 180 centred at `(400,345)`, pointing up: player `(400,165)`, rival-a `(556,435)` and rival-b `(244,435)`. Every colony is 165 px from its nearest wall and every pair is about 312 px apart. Regression test: `tests/simulation-qa/spawn-fairness.test.ts`, which checks equal pairwise distance and equal wall clearance within 10%.
 3. To make evolution visible for the demo, lower the reproduction energy threshold rather than the cooldown, or rely on directed evolution. Verify with `max gen` and `gene drift pts` in the balance runner.
 
 ## Performance (per frame at 1/60 s, 20 simulated seconds after warm-up)
