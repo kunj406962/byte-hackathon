@@ -30,18 +30,19 @@ async (page) => {
   check(world.gameplay, "P0: match initialization omitted world.gameplay")
 
   const spec = await page.evaluate(async () => {
-    const { BLOODLUST, DNA_PER_FEED } = await import("/src/gameplay/tuning.ts")
-    return { ...BLOODLUST, dnaPerFeed: DNA_PER_FEED }
+    const { BLOODLUST, FEEDS_PER_DNA } = await import("/src/gameplay/tuning.ts")
+    return { ...BLOODLUST, feedsPerDna: FEEDS_PER_DNA }
   })
+  const earned = state => Math.floor(state.counters.player.feeds / spec.feedsPerDna)
   check(world.species.player.dna < spec.dnaCost, "Fixture must begin with unaffordable Bloodlust")
   const initialDna = world.species.player.dna
-  const initialFeeds = world.counters.player.feeds
+  const initialRewards = earned(world)
   await page.keyboard.press("q")
   await page.clock.runFor(64)
   world = await read()
   check(world.effects.every(effect => effect.kind !== "bloodlust" || effect.speciesId !== "player"),
     "Unaffordable Q applied a biological effect")
-  check(world.species.player.dna === initialDna + (world.counters.player.feeds - initialFeeds) * spec.dnaPerFeed,
+  check(world.species.player.dna === initialDna + earned(world) - initialRewards,
     "Unaffordable Q spent DNA or feed rewards were duplicated")
 
   for (let second = 0; second < 30 && world.species.player.dna < spec.dnaCost; second++) {
@@ -49,14 +50,14 @@ async (page) => {
     world = await read()
   }
   check(world.species.player.dna >= spec.dnaCost, "P0: feeding never earned enough DNA")
-  check(world.species.player.dna === world.counters.player.feeds * spec.dnaPerFeed,
+  check(world.species.player.dna === earned(world),
     "Feed DNA differs from the authoritative feed count")
 
   const before = world
   await page.keyboard.press("q")
   await page.clock.runFor(64)
   world = await read()
-  const gained = (world.counters.player.feeds - before.counters.player.feeds) * spec.dnaPerFeed
+  const gained = earned(world) - earned(before)
   check(world.species.player.dna === before.species.player.dna + gained - spec.dnaCost,
     "Q must charge exactly one ability cost")
   const effects = world.effects.filter(effect => effect.kind === "bloodlust" && effect.speciesId === "player")
@@ -68,7 +69,7 @@ async (page) => {
   await page.clock.runFor(64)
   world = await read()
   check(world.species.player.dna === activated.species.player.dna +
-    (world.counters.player.feeds - activated.counters.player.feeds) * spec.dnaPerFeed,
+    earned(world) - earned(activated),
     "Cooldown allowed a second debit")
   check(world.effects.filter(effect => effect.kind === "bloodlust" && effect.speciesId === "player").length === 1,
     "Cooldown allowed duplicate Bloodlust effects")
@@ -78,13 +79,13 @@ async (page) => {
   check(world.effects.every(effect => effect.kind !== "bloodlust" || effect.speciesId !== "player"),
     "Bloodlust persisted beyond its duration")
 
-  // Drive the actual offer selection and divide after the colony earns the three costs.
+  // Spend DNA on evolution and mitosis before saving for a toxin cast.
   const { DIRECTED_EVOLUTION, MITOSIS, TOXIC_BLOOM } = await page.evaluate(async () => {
     const { DIRECTED_EVOLUTION, MITOSIS, TOXIC_BLOOM } = await import("/src/gameplay/tuning.ts")
     return { DIRECTED_EVOLUTION, MITOSIS, TOXIC_BLOOM }
   })
-  const costs = DIRECTED_EVOLUTION.dnaCost + MITOSIS.dnaCost + TOXIC_BLOOM.dnaCost
-  for (let i = 0; i < 60 && world.species.player.dna < costs; i++) {
+  const costs = DIRECTED_EVOLUTION.dnaCost + MITOSIS.dnaCost
+  for (let i = 0; i < 120 && world.match.phase === "running" && world.species.player.dna < costs; i++) {
     await page.clock.runFor(1000)
     world = await read()
   }
@@ -95,10 +96,22 @@ async (page) => {
   check(choice, "R did not open evolution choices")
   await page.keyboard.press("1")
   await page.clock.runFor(64)
-  const selected = await read()
+  let selected = await read()
   check(!selected.gameplay.offers.player && Object.entries(choice.delta).every(
     ([gene, delta]) => selected.gameplay.offspringModifier.player[gene] === delta),
     "First choice did not reach directed evolution")
+  const canDivide = () => page.evaluate(async () => {
+    const { phenotype } = await import("/src/core/genetics.ts")
+    const { POPULATION_LIMIT, TUNING } = await import("/src/core/constants.ts")
+    const state = window.readAcceptanceWorld()
+    const colony = state.organisms.filter(o => o.speciesId === "player")
+    return state.match.phase === "running" && state.organisms.length < POPULATION_LIMIT &&
+      colony.length < TUNING.speciesLimit && colony.some(o =>
+        o.energy >= phenotype(o.genome).maxEnergy * TUNING.mitosisMinShare)
+  })
+  for (let i = 0; i < 30 && !(await canDivide()); i++) await page.clock.runFor(1000)
+  check(await canDivide(), "The colony never had eligible organisms for Mitosis")
+  selected = await read()
   await page.keyboard.press("e")
   await page.clock.runFor(64)
   world = await read()
@@ -111,7 +124,14 @@ async (page) => {
     children.some(o => o.genome[raisedGene] > world.species.player.genome[raisedGene]),
     "Directed offspring did not express the selected shift with a 100-point genome")
 
-  const rival = world.organisms.find(o => o.speciesId === "rival-a")
+  for (let i = 0; i < 50 && world.match.phase === "running" && world.species.player.dna < TOXIC_BLOOM.dnaCost; i++) {
+    await page.clock.runFor(1000)
+    world = await read()
+  }
+  check(world.species.player.dna >= TOXIC_BLOOM.dnaCost, "Natural feeding did not fund Toxic Bloom")
+  const beforeBloom = world
+  const rival = world.organisms.find(o => o.speciesId !== "player")
+  check(rival, "No rival survived long enough for Toxic Bloom")
   const bounds = await page.locator("canvas").boundingBox()
   await page.mouse.move(bounds.x + rival.position.x / 800 * bounds.width,
     bounds.y + (1 - rival.position.y / 600) * bounds.height)
@@ -119,7 +139,7 @@ async (page) => {
   await page.clock.runFor(250)
   world = await read()
   check(world.organisms.some(o => o.speciesId !== "player" && o.lastHarm === "toxin" &&
-    o.health < (selected.organisms.find(before => before.id === o.id)?.health ?? 0)),
+    o.health < (beforeBloom.organisms.find(before => before.id === o.id)?.health ?? 0)),
     "Toxic bloom did not damage a living rival")
   for (const id of ["rival-a", "rival-b"]) {
     check(Object.keys(world.gameplay.cooldowns[id]).length > 0, "Inactive rival: " + id)
