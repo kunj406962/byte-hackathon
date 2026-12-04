@@ -189,6 +189,89 @@ describe("SWARM simulation", () => {
   })
 })
 
+describe("gameplay wiring", () => {
+  const runningEngine = (seed: number, dna = 0) => {
+    const config = createSimulationConfig(seed)
+    const { world } = config.entities.swarm.sim
+    world.match = { phase: "running", elapsedSeconds: 0 }
+    world.species.player.dna = dna
+    return new Engine(config)
+  }
+  const state = (engine: Engine) => readWorld(engine.getState())
+
+  it("has fresh gameplay state at creation, start and reset", () => {
+    const engine = createSimulation(5)
+    expect(state(engine).gameplay.effects).toEqual([])
+    dispatchPlayerAction(engine, { type: "START_MATCH", genome: BASE_GENOME })
+    run(engine, 30)
+    expect(state(engine).gameplay.counter).toBeGreaterThan(0)
+    dispatchPlayerAction(engine, { type: "RESET_MATCH" })
+    engine.update(0.25)
+    const reset = state(engine)
+    expect(reset).toEqual(createMockWorld(5))
+    expect(Object.values(reset.species).map((s) => s.dna)).toEqual([0, 0, 0])
+  })
+
+  it("routes abilities through gameplay validation and spends DNA once", () => {
+    const engine = runningEngine(1, 10)
+    const bloodlust = {
+      type: "ACTIVATE_ABILITY",
+      speciesId: "player",
+      abilityId: "bloodlust",
+    } as const
+    dispatchPlayerAction(engine, bloodlust)
+    engine.update(0.1)
+    const spent = state(engine).species.player.dna
+    expect(spent).toBeLessThan(10)
+    dispatchPlayerAction(engine, bloodlust)
+    engine.update(0.1)
+    expect(state(engine).species.player.dna).toBeGreaterThanOrEqual(spent)
+  })
+
+  it("awards DNA exactly once per feed event", () => {
+    const engine = runningEngine(8)
+    let fed = 0
+    for (let i = 0; i < 200; i++) {
+      engine.update(0.1)
+      fed += state(engine).events.filter(
+        (e) => e.type === "feed" && e.speciesId === "player",
+      ).length
+    }
+    expect(fed).toBeGreaterThan(0)
+    expect(state(engine).counters.player.feeds).toBe(fed)
+    // The player issues no actions, so every feed is still in the bank.
+    expect(state(engine).species.player.dna).toBe(fed)
+  })
+
+  it("lets rival AI act through the same action pipeline", () => {
+    const engine = runningEngine(4)
+    run(engine, 20)
+    const world = state(engine)
+    const rivalSignals = world.pheromones.filter(
+      (p) => p.speciesId !== "player",
+    )
+    expect(rivalSignals.length).toBeGreaterThan(0)
+    expect(world.gameplay.rivalNextActAt["rival-a"]).toBeGreaterThan(2)
+  })
+
+  it("replays a match with gameplay deterministically", () => {
+    const play = () => {
+      const engine = createSimulation(12)
+      dispatchPlayerAction(engine, { type: "START_MATCH", genome: BASE_GENOME })
+      run(engine, 5)
+      dispatchPlayerAction(engine, {
+        type: "PLACE_PHEROMONE",
+        speciesId: "player",
+        position: { x: 400, y: 300 },
+        mode: "attract",
+      })
+      run(engine, 40)
+      return state(engine)
+    }
+    expect(play()).toEqual(play())
+  })
+})
+
 function run(engine: { update: (dt: number) => void }, seconds: number) {
   for (let t = 0; t < seconds - 1e-9; t += 0.25) engine.update(0.25)
 }

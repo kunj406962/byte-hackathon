@@ -1,3 +1,5 @@
+import type { GameplayState } from "../gameplay/state"
+
 export interface Point {
   x: number
   y: number
@@ -55,6 +57,8 @@ export interface Nutrient {
   id: string
   position: Point
   energy: number
+  /** Left by a dead organism; fully digestible by aggressive genomes. */
+  corpse?: boolean
 }
 
 export type PheromoneMode = "attract" | "repel"
@@ -158,6 +162,8 @@ export interface WorldState {
   accumulator: number
   nextId: number
   nutrientBudget: number
+  /** Owned and written by src/gameplay: DNA cooldowns, mutation offers, rival timers. */
+  gameplay: GameplayState
 }
 
 type DeepReadonly<T> = T extends object
