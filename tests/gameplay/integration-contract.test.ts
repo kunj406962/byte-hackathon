@@ -12,6 +12,7 @@ import {
   awardFeedDna,
   BLOODLUST,
   createGameplayState,
+  FEEDS_PER_DNA,
   type GameplayState,
   tickGameplay,
   TOXIC_BLOOM,
@@ -72,11 +73,13 @@ const playerAbility = (
 })
 
 describe("gameplay on the live simulation (engine contract)", () => {
-  it("awards exactly one DNA per feed: player DNA equals core's feed counter", () => {
+  it("awards DNA exactly once per feed: player DNA = floor(core feeds / FEEDS_PER_DNA)", () => {
     const world = start(8)
     play(world, 30)
     expect(world.counters.player.feeds).toBeGreaterThan(0)
-    expect(world.species.player.dna).toBe(world.counters.player.feeds)
+    expect(world.species.player.dna).toBe(
+      Math.floor(world.counters.player.feeds / FEEDS_PER_DNA),
+    )
   })
 
   it("rivals earn and spend DNA on real abilities and steer with pheromones", () => {

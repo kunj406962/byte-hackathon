@@ -7,8 +7,15 @@ export interface PlayerInputOptions {
   dispatch: (action: PlayerAction) => void
   /** Returns the ids of the currently open directed-evolution choices (keys 1-3 pick them). */
   getOfferChoiceIds?: () => readonly string[]
+  /** P or Escape. */
+  onPause?: () => void
+  /** Called when arena targeting starts (true) or ends (false). */
+  onTargetingChange?: (targeting: boolean) => void
   speciesId?: SpeciesId
 }
+
+/** Call it to unbind; `armToxicBloom` makes the next left click place Toxic Bloom. */
+export type PlayerInput = (() => void) & { armToxicBloom: () => void }
 
 /** Client pixels -> arena logical coords (origin bottom-left, y up). Works with proportional CSS scaling. */
 export function pointerToArena(
@@ -22,24 +29,47 @@ export function pointerToArena(
   }
 }
 
-/** Binds mouse + keyboard. Returns an unbind function. */
+/** Binds mouse + keyboard. */
 export function bindPlayerInput({
   canvas,
   dispatch,
   getOfferChoiceIds,
+  onPause,
+  onTargetingChange,
   speciesId = "player",
-}: PlayerInputOptions) {
-  // Toxic bloom targets wherever the pointer last was over the arena.
+}: PlayerInputOptions): PlayerInput {
+  // Toxic bloom from the keyboard targets wherever the pointer last was over the arena.
   let pointer: Point = { x: ARENA.width / 2, y: ARENA.height / 2 }
+  let targeting = false
+  const setTargeting = (value: boolean) => {
+    if (targeting === value) return
+    targeting = value
+    canvas.classList.toggle("is-targeting", value)
+    onTargetingChange?.(value)
+  }
+  const bloom = (position: Point) =>
+    dispatch({
+      type: "ACTIVATE_ABILITY",
+      speciesId,
+      abilityId: "toxic-bloom",
+      position,
+    })
+
   const onMouseMove = (event: MouseEvent) => {
     pointer = pointerToArena(canvas, event)
   }
   const onMouseDown = (event: MouseEvent) => {
     if (event.button !== 0 && event.button !== 2) return
+    const position = pointerToArena(canvas, event)
+    if (targeting) {
+      setTargeting(false)
+      if (event.button === 0) bloom(position)
+      return
+    }
     dispatch({
       type: "PLACE_PHEROMONE",
       speciesId,
-      position: pointerToArena(canvas, event),
+      position,
       mode: event.button === 0 ? "attract" : "repel",
     })
   }
@@ -50,7 +80,9 @@ export function bindPlayerInput({
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA"))
       return
     const key = event.key.toLowerCase()
-    if (key === "q")
+    if (key === "escape" && targeting) setTargeting(false)
+    else if (key === "p" || key === "escape") onPause?.()
+    else if (key === "q")
       dispatch({ type: "ACTIVATE_ABILITY", speciesId, abilityId: "bloodlust" })
     else if (key === "r")
       dispatch({
@@ -60,13 +92,7 @@ export function bindPlayerInput({
       })
     else if (key === "e")
       dispatch({ type: "ACTIVATE_ABILITY", speciesId, abilityId: "mitosis" })
-    else if (key === "t")
-      dispatch({
-        type: "ACTIVATE_ABILITY",
-        speciesId,
-        abilityId: "toxic-bloom",
-        position: pointer,
-      })
+    else if (key === "t") bloom(pointer)
     else if (key >= "1" && key <= "9") {
       const id = getOfferChoiceIds?.()[Number(key) - 1]
       if (id) dispatch({ type: "SELECT_MUTATION", speciesId, mutationId: id })
@@ -76,10 +102,11 @@ export function bindPlayerInput({
   canvas.addEventListener("mousedown", onMouseDown)
   canvas.addEventListener("contextmenu", onContextMenu)
   window.addEventListener("keydown", onKeyDown)
-  return () => {
+  const unbind = () => {
     canvas.removeEventListener("mousemove", onMouseMove)
     canvas.removeEventListener("mousedown", onMouseDown)
     canvas.removeEventListener("contextmenu", onContextMenu)
     window.removeEventListener("keydown", onKeyDown)
   }
+  return Object.assign(unbind, { armToxicBloom: () => setTargeting(true) })
 }
