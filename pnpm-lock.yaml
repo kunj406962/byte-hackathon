@@ -167,20 +167,20 @@ importers:
   .:
     dependencies:
       '@inglorious/engine':
-        specifier: ^24.12.0
-        version: 24.12.0(@inglorious/store@12.9.6(@inglorious/utils@5.10.0))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1)))
+        specifier: ^24.18.0
+        version: 24.18.0(@inglorious/store@12.11.0(@inglorious/utils@5.13.0))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1)))
       '@inglorious/renderer-2d':
-        specifier: ^22.3.0
-        version: 22.3.0(@inglorious/engine@24.12.0(@inglorious/store@12.9.6(@inglorious/utils@5.10.0))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1))))(@inglorious/utils@5.10.0)
+        specifier: ^22.7.0
+        version: 22.7.0(@inglorious/engine@24.18.0(@inglorious/store@12.11.0(@inglorious/utils@5.13.0))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1))))(@inglorious/utils@5.13.0)
       '@inglorious/store':
-        specifier: ^12.9.6
-        version: 12.9.6(@inglorious/utils@5.10.0)
+        specifier: ^12.11.0
+        version: 12.11.0(@inglorious/utils@5.13.0)
       '@inglorious/utils':
-        specifier: ^5.10.0
-        version: 5.10.0
+        specifier: ^5.13.0
+        version: 5.13.0
       '@inglorious/web':
-        specifier: ^6.33.0
-        version: 6.33.0(@inglorious/store@12.9.6(@inglorious/utils@5.10.0))
+        specifier: ^6.34.0
+        version: 6.34.0(@inglorious/store@12.11.0(@inglorious/utils@5.13.0))
       lit-html:
         specifier: ^3.3.3
         version: 3.3.3
@@ -298,11 +298,11 @@ packages:
     resolution: {integrity: sha512-bV0Tgo9K4hfPCek+aMAn81RppFKv2ySDQeMoSZuvTASywNTnVJCArCZE2FWqpvIatKu7VMRLWlR1EazvVhDyhQ==}
     engines: {node: '>=18.18'}
 
-  '@inglorious/engine@24.12.0':
-    resolution: {integrity: sha512-6LJDazYnhmkTVj2Uww78imwpqXMl1olTHCcn8bymjSUItrN8RlpNbu6fhCBBoPMWew4dh+Iqa994sIGVIqOg0Q==}
+  '@inglorious/engine@24.18.0':
+    resolution: {integrity: sha512-orAUiMMSNeoyj6GfJif8D7Nnxy82wQTsC+djZSvwmCkVGKvRw3VYZoNH98Gy3zO2q+eJ9zbZEWLue5oyYRp4fA==}
     engines: {node: '>= 26'}
     peerDependencies:
-      '@inglorious/store': ^12.9.6
+      '@inglorious/store': ^12.11.0
       vitest: ^5.1.2
     peerDependenciesMeta:
       vitest:
@@ -328,24 +328,24 @@ packages:
       eslint-plugin-tailwindcss:
         optional: true
 
-  '@inglorious/renderer-2d@22.3.0':
-    resolution: {integrity: sha512-7nHWfDFHOjNUmjFwnI25fjOx7ysvAjPTzR/G+Q4lreBsf5x87D9dO9X2eXccZfd374vxUnA6gpyKPdfqa18e4w==}
+  '@inglorious/renderer-2d@22.7.0':
+    resolution: {integrity: sha512-wqVQt0roH/NnW09SGVGuVbIdYGUdIoFQS9+6toL47+Awyjxbq58rZSYtFsc2s07H1IkR7EU4+pp5GeIMnSUB0A==}
     peerDependencies:
-      '@inglorious/engine': ^24.6.0
-      '@inglorious/utils': ^5.7.0
+      '@inglorious/engine': ^24.17.0
+      '@inglorious/utils': ^5.13.0
 
-  '@inglorious/store@12.9.6':
-    resolution: {integrity: sha512-VfD14t9dAe+tqSWCQd7UFR2ydC/1JizUOzE0i5ztq9RGcCwyJFNvZlTbExTAvpdMgGLMWd6oVJFzd3FndgKOBQ==}
+  '@inglorious/store@12.11.0':
+    resolution: {integrity: sha512-4TdJbWWD+5qQ1RReAZNTD3uK4KqtZRsFQbdsAgT3IV4BeA7oxb47mEJzCdE2R/fcgeGGYRbqo2FZgWL573xMCQ==}
     engines: {node: '>= 26'}
     peerDependencies:
-      '@inglorious/utils': ^5.7.0
+      '@inglorious/utils': ^5.13.0
 
-  '@inglorious/utils@5.10.0':
-    resolution: {integrity: sha512-nroxt9fXseWICkl6EzXMZRhwnUmQ9HX2smIBSTx60RZ5EE5tnQXh+gAJc0mxB92ODJkYlrzf5VvLs2QXF8Th3Q==}
+  '@inglorious/utils@5.13.0':
+    resolution: {integrity: sha512-CO2H91PPM8Qn0jsXmeTkHmC1ms81UlvFR/Lv//uZrMqViYawkSLdnXOr9OPgpso5h87/YaKoAqLxoPX0QLqYSQ==}
     engines: {node: '>= 26'}
 
-  '@inglorious/web@6.33.0':
-    resolution: {integrity: sha512-vDG77usoUD8exNFV/HUWP4GQSoINSNbugyqNNlXx1/kVkbZ4shJkqkBB2yb9oHoyfg4EDIBVQXY36RCOnbFXqQ==}
+  '@inglorious/web@6.34.0':
+    resolution: {integrity: sha512-sH2NAHH4Yy5WU/rgp16xydVWZ6oQGTyTkLON5agho3MVYxHbQHzdlKwj48TacDiSqeCdwi/So41DR/1sjWwVCw==}
     engines: {node: '>= 26'}
     peerDependencies:
       '@inglorious/store': ^12.9.6
@@ -1308,10 +1308,10 @@ snapshots:
 
   '@humanwhocodes/retry@0.4.3': {}
 
-  '@inglorious/engine@24.12.0(@inglorious/store@12.9.6(@inglorious/utils@5.10.0))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1)))':
+  '@inglorious/engine@24.18.0(@inglorious/store@12.11.0(@inglorious/utils@5.13.0))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1)))':
     dependencies:
-      '@inglorious/store': 12.9.6(@inglorious/utils@5.10.0)
-      '@inglorious/utils': 5.10.0
+      '@inglorious/store': 12.11.0(@inglorious/utils@5.13.0)
+      '@inglorious/utils': 5.13.0
     optionalDependencies:
       vitest: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1))
 
@@ -1327,22 +1327,22 @@ snapshots:
       '@typescript-eslint/eslint-plugin': 8.74.0(@typescript-eslint/parser@8.74.0(eslint@10.16.0)(typescript@5.9.3))(eslint@10.16.0)(typescript@5.9.3)
       '@typescript-eslint/parser': 8.74.0(eslint@10.16.0)(typescript@5.9.3)
 
-  '@inglorious/renderer-2d@22.3.0(@inglorious/engine@24.12.0(@inglorious/store@12.9.6(@inglorious/utils@5.10.0))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1))))(@inglorious/utils@5.10.0)':
+  '@inglorious/renderer-2d@22.7.0(@inglorious/engine@24.18.0(@inglorious/store@12.11.0(@inglorious/utils@5.13.0))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1))))(@inglorious/utils@5.13.0)':
     dependencies:
-      '@inglorious/engine': 24.12.0(@inglorious/store@12.9.6(@inglorious/utils@5.10.0))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1)))
-      '@inglorious/utils': 5.10.0
+      '@inglorious/engine': 24.18.0(@inglorious/store@12.11.0(@inglorious/utils@5.13.0))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1)))
+      '@inglorious/utils': 5.13.0
 
-  '@inglorious/store@12.9.6(@inglorious/utils@5.10.0)':
+  '@inglorious/store@12.11.0(@inglorious/utils@5.13.0)':
     dependencies:
-      '@inglorious/utils': 5.10.0
+      '@inglorious/utils': 5.13.0
       mutative: 2.0.2
 
-  '@inglorious/utils@5.10.0': {}
+  '@inglorious/utils@5.13.0': {}
 
-  '@inglorious/web@6.33.0(@inglorious/store@12.9.6(@inglorious/utils@5.10.0))':
+  '@inglorious/web@6.34.0(@inglorious/store@12.11.0(@inglorious/utils@5.13.0))':
     dependencies:
-      '@inglorious/store': 12.9.6(@inglorious/utils@5.10.0)
-      '@inglorious/utils': 5.10.0
+      '@inglorious/store': 12.11.0(@inglorious/utils@5.13.0)
+      '@inglorious/utils': 5.13.0
       '@lit-labs/ssr-client': 1.1.8
       lit-html: 3.3.3
 
