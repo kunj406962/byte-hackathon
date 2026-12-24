@@ -1,3 +1,4 @@
+import { TUNING } from "../core/constants"
 import { phenotype } from "../core/genetics"
 import type {
   AbilityId,
@@ -18,13 +19,14 @@ import {
 import { mulberry32 } from "./rng"
 import {
   ABILITIES,
+  CONVERSION,
   DIFFICULTY,
   PERSONALITY_PROFILES,
   TOXIC_BLOOM,
 } from "./tuning"
 
-const THREAT_RANGE = 140
-const HUNT_RANGE = 200
+/** Cells within this distance of a point count as being there. */
+const SITE = 110
 /** An ability is used only when its situation scores at least this much. */
 const WORTH_IT = 0.3
 
@@ -57,39 +59,39 @@ function survey(world: WorldState, id: SpeciesId) {
     else hostile.set(o.speciesId, [o])
   }
   if (own.length === 0) return null
-  const home = centreOf(own)
   let energy = 0
-  let health = 0
+  let fed = 0
+  let hurt = 0
+  const front: Organism[] = []
+  const running: Organism[] = []
   for (const o of own) {
-    const traits = phenotype(o.genome)
-    energy += o.energy / traits.maxEnergy
-    health += o.health / traits.maxHealth
+    const { maxEnergy, maxHealth } = phenotype(o.genome)
+    const share = o.energy / maxEnergy
+    energy += share
+    if (share >= TUNING.mitosisMinShare) fed++
+    if (o.health < maxHealth * 0.6) hurt++
+    if (o.behavior === "hunt" || o.behavior === "defend") front.push(o)
+    else if (o.behavior === "flee") running.push(o)
   }
-  let foe: Organism | null = null
-  let foeD2 = Infinity
   let largest = 0
-  for (const members of hostile.values()) {
+  for (const members of hostile.values())
     largest = Math.max(largest, members.length)
-    for (const o of members) {
-      const d2 = dist2(home, o.position)
-      if (d2 < foeD2) {
-        foeD2 = d2
-        foe = o
-      }
-    }
-  }
-  const foeCount = foe ? hostile.get(foe.speciesId)!.length : 0
   return {
     own,
-    home,
+    home: centreOf(own),
     hostile,
-    energy: energy / own.length,
-    health: health / own.length,
-    foe,
-    foeDistance: Math.sqrt(foeD2),
-    foeCount,
     largest,
-    strong: own.length >= foeCount * 0.7,
+    energy: energy / own.length,
+    /** Cells able to divide on the spot. */
+    fed,
+    hurt,
+    /** Cells attacking or holding their ground, and cells running away. */
+    front,
+    running,
+    /** Share of the colony in contact with an enemy. */
+    pressure: (front.length + running.length) / own.length,
+    /** More of its cells stand than run. */
+    winning: front.length > running.length,
   }
 }
 type Survey = NonNullable<ReturnType<typeof survey>>
@@ -110,28 +112,114 @@ function bestTarget({ hostile, own }: Survey, radius: number) {
   return best
 }
 
+/** Poison, frost or an eruption that covers a point now or is about to. */
+const dangerous = (world: WorldState, team: number, at: Point) =>
+  world.hazards.some((h) => dist2(h.position, at) < h.radius ** 2) ||
+  world.effects.some(
+    (e) =>
+      e.kind === "toxic-bloom" &&
+      world.species[e.speciesId ?? ""]?.team !== team &&
+      dist2(e.position!, at) < e.radius! ** 2,
+  )
+
+/** Meals within reach of a point, less one for every rival cell already there. */
+function pickings(world: WorldState, { hostile }: Survey, at: Point) {
+  let value = 0
+  for (const n of world.nutrients)
+    if (dist2(n.position, at) < SITE ** 2) value += n.energy / 15
+  for (const members of hostile.values())
+    for (const o of members) if (dist2(o.position, at) < SITE ** 2) value--
+  return value
+}
+
+/** The feeding ground with the most to gain, if any beats staying. */
+function richestGround(world: WorldState, id: SpeciesId, s: Survey) {
+  const { team } = world.species[id]!
+  let best: Point | null = null
+  let most = pickings(world, s, s.home) + 4
+  for (const { position } of [
+    ...world.hotspots,
+    ...world.effects.filter((e) => e.kind === "nutrient-bloom"),
+  ]) {
+    if (dangerous(world, team, position!)) continue
+    const value = pickings(world, s, position!)
+    if (value <= most) continue
+    most = value
+    best = position!
+  }
+  return best
+}
+
+/** The nearest hotspot this colony does not hold and could take. */
+function openHotspot(world: WorldState, id: SpeciesId, s: Survey) {
+  const { team } = world.species[id]!
+  let best: Point | null = null
+  let nearest = 320 ** 2
+  for (const { position, ownerId } of world.hotspots) {
+    if (ownerId === id || dangerous(world, team, position)) continue
+    const d2 = dist2(position, s.home)
+    if (d2 >= nearest) continue
+    let guards = 0
+    for (const members of s.hostile.values())
+      for (const o of members)
+        if (dist2(o.position, position) < SITE ** 2) guards++
+    if (guards * 2 > s.own.length) continue
+    nearest = d2
+    best = position
+  }
+  return best
+}
+
+function nearestFoe(s: Survey, to: Point) {
+  let best = to
+  let nearest = Infinity
+  for (const members of s.hostile.values())
+    for (const { position } of members) {
+      const d2 = dist2(position, to)
+      if (d2 >= nearest) continue
+      nearest = d2
+      best = position
+    }
+  return best
+}
+
+/** The centre of the nearest colony this one clearly outnumbers. */
+function prey(s: Survey) {
+  let best: Point | null = null
+  let nearest = 360 ** 2
+  for (const members of s.hostile.values()) {
+    if (members.length * 1.3 > s.own.length) continue
+    const at = centreOf(members)
+    const d2 = dist2(at, s.home)
+    if (d2 >= nearest) continue
+    nearest = d2
+    best = at
+  }
+  return best
+}
+
 /** How useful an ability is right now, 0 to 1, and where to put it. */
 function appraise(
   world: WorldState,
+  id: SpeciesId,
   s: Survey,
   abilityId: AbilityId,
 ): { score: number; at?: Point } {
-  const threatened = s.foeDistance < THREAT_RANGE
+  const { personality, team } = world.species[id]!
   const left = world.config.durationSeconds - now(world)
   switch (abilityId) {
     case "bloodlust":
+      // Six seconds of rage are wasted unless the fight is on and going well.
       return {
-        score:
-          s.strong && s.energy > 0.4 && s.foeDistance < HUNT_RANGE ? 0.9 : 0,
+        score: s.winning && s.front.length >= 5 && s.energy > 0.3 ? 0.9 : 0,
       }
-    case "mitosis":
-      // Well-fed cells only, and only when the colony has room to grow.
-      return {
-        score:
-          s.energy >= 0.55 && s.own.length < speciesLimit(world) * 0.9
-            ? 0.75
-            : 0,
-      }
+    case "mitosis": {
+      const room = speciesLimit(world) - s.own.length
+      if (s.fed < 5 || room < 5) return { score: 0 }
+      // The match is won on cells, so whatever can still divide at the end should.
+      if (left < 14) return { score: 1 }
+      return { score: s.fed >= s.own.length * 0.45 ? 0.75 : 0 }
+    }
     case "toxic-bloom": {
       const target = bestTarget(s, TOXIC_BLOOM.radius)
       if (!target || target.hits < 4) return { score: 0 }
@@ -142,46 +230,75 @@ function appraise(
       return { score: left > 35 ? 0.55 : 0 }
     case "dormancy": {
       const famine = world.effects.some((e) => e.kind === "famine")
-      return { score: s.energy < 0.22 || (famine && s.energy < 0.4) ? 0.8 : 0 }
+      const safe = !dangerous(world, team, s.home)
+      return {
+        score:
+          safe && (s.energy < 0.18 || (famine && s.energy < 0.3)) ? 0.8 : 0,
+      }
     }
-    case "biofilm":
+    case "biofilm": {
+      const line = s.winning ? s.front : [...s.front, ...s.running]
       return {
-        score: threatened && s.own.length > 5 ? (s.strong ? 0.5 : 0.85) : 0,
-        at: s.home,
+        score: line.length >= 5 ? (s.winning ? 0.6 : 0.85) : 0,
+        at: line.length ? centreOf(line) : undefined,
       }
-    case "decoy":
-      if (!s.foe || !threatened) return { score: 0 }
-      // Beyond the attacker, so chasing it means turning away.
+    }
+    case "decoy": {
+      if (s.running.length < 4) return { score: 0 }
+      // On the far side of whoever is chasing, so taking the bait means turning away.
+      const at = centreOf(s.running)
       return {
-        score: s.strong ? 0.35 : 0.8,
-        at: inside(world, {
-          x: s.foe.position.x * 2 - s.home.x,
-          y: s.foe.position.y * 2 - s.home.y,
-        }),
+        score: Math.min(1, 0.5 + s.running.length / s.own.length),
+        at: inside(world, { x: at.x * 2 - s.home.x, y: at.y * 2 - s.home.y }),
       }
+    }
     case "migration": {
-      const danger = world.hazards.some(
-        (h) =>
-          h.endsAt - world.time < 60 &&
-          dist2(h.position, s.home) < (h.radius + 40) ** 2,
-      )
-      const goal = richestGround(world, s)
-      if (!goal) return { score: 0 }
-      return { score: danger ? 0.9 : s.energy < 0.4 ? 0.6 : 0, at: goal }
+      if (dangerous(world, team, s.home) || s.energy < 0.3) {
+        const at = richestGround(world, id, s)
+        return at ? { score: 0.9, at } : { score: 0 }
+      }
+      if (s.energy < 0.45 || s.pressure > 0.3) return { score: 0 }
+      const at =
+        personality === "predator"
+          ? prey(s)
+          : personality === "hoarder"
+            ? openHotspot(world, id, s)
+            : null
+      return at ? { score: 0.7, at } : { score: 0 }
     }
     case "regeneration":
-      return { score: s.health < 0.62 && s.energy > 0.35 ? 0.8 : 0 }
-    case "conversion": {
-      const poisoned = world.effects.some(
-        (e) =>
-          e.kind === "toxic-bloom" &&
-          e.speciesId !== s.own[0]!.speciesId &&
-          e.position &&
-          dist2(e.position, s.home) < 95 ** 2,
-      )
-      return { score: poisoned ? 0.95 : s.energy < 0.5 ? 0.6 : 0.2, at: s.home }
-    }
+      return { score: s.hurt >= 6 && s.energy > 0.3 ? 0.8 : 0 }
+    case "conversion":
+      return bestFeast(world, id, s)
   }
+}
+
+/** Poison to turn, or bodies to enrich, where this colony will be the one to eat. */
+function bestFeast(world: WorldState, id: SpeciesId, s: Survey) {
+  const { team } = world.species[id]!
+  const r2 = CONVERSION.radius ** 2
+  let best = { score: s.energy < 0.35 ? 0.45 : 0, at: s.home }
+  const weigh = (at: Point, base: number) => {
+    let mine = 0
+    let theirs = 0
+    let meat = 0
+    for (const o of s.own) if (dist2(o.position, at) < r2) mine++
+    for (const members of s.hostile.values())
+      for (const o of members) if (dist2(o.position, at) < r2) theirs++
+    if (mine < 4 || mine < theirs) return
+    for (const n of world.nutrients)
+      if (n.corpse && dist2(n.position, at) < r2) meat += n.energy
+    const score = Math.min(1, base + meat / 150)
+    if (score > best.score) best = { score, at }
+  }
+  for (const e of world.effects)
+    if (
+      e.kind === "toxic-bloom" &&
+      world.species[e.speciesId ?? ""]?.team !== team
+    )
+      weigh(e.position!, 0.6)
+  for (const n of world.nutrients) if (n.corpse) weigh(n.position, 0)
+  return best
 }
 
 function inside(world: WorldState, at: Point): Point {
@@ -192,50 +309,24 @@ function inside(world: WorldState, at: Point): Point {
   return { x: radius + dx * scale, y: radius + dy * scale }
 }
 
-/** Nearest hotspot or bloom that no rival is standing on. */
-function richestGround(world: WorldState, s: Survey): Point | null {
-  const sites = [
-    ...world.hotspots,
-    ...world.effects.filter((e) => e.kind === "nutrient-bloom"),
-  ]
-  let best: Point | null = null
-  let bestD2 = Infinity
-  for (const site of sites) {
-    const at = site.position!
-    const d2 = dist2(at, s.home)
-    if (d2 > bestD2 || d2 < 60 ** 2) continue
-    let crowd = 0
-    for (const members of s.hostile.values())
-      for (const o of members) if (dist2(at, o.position) < 70 ** 2) crowd++
-    if (crowd > s.own.length * 0.4) continue
-    best = at
-    bestD2 = d2
-  }
-  return best
-}
-
-function chooseStance(
-  world: WorldState,
-  id: SpeciesId,
-  s: Survey,
-): Stance | null {
+function chooseStance(world: WorldState, id: SpeciesId, s: Survey): Stance {
   const { personality } = world.species[id]!
-  const threatened = s.foeDistance < THREAT_RANGE
-  if (s.energy < 0.35) return "forage"
+  const pressed = s.pressure > 0.35
+  const beaten = pressed && !s.winning
   switch (personality) {
     case "predator":
-      return s.strong ? "hunt" : "balanced"
+      return s.energy < 0.25 || beaten ? "balanced" : "hunt"
     case "colonizer":
-      return threatened ? "balanced" : "spread"
+      return pressed ? "forage" : "spread"
     case "survivor":
-      return threatened ? "defend" : "forage"
+      return pressed ? "defend" : "forage"
     case "hoarder":
-      return threatened && !s.strong ? "defend" : "forage"
+      return beaten ? "defend" : "forage"
     case "scavenger":
-      return s.foeCount < s.own.length * 0.5 ? "hunt" : "balanced"
+      return s.winning && s.energy > 0.35 ? "balanced" : "spread"
     case "tactician":
-      if (s.own.length > s.largest * 1.25) return "hunt"
-      return threatened && !s.strong ? "defend" : "balanced"
+      if (beaten) return "forage"
+      return s.own.length > s.largest * 1.2 ? "hunt" : "spread"
   }
 }
 
@@ -273,7 +364,6 @@ function think(world: WorldState, id: SpeciesId, random: () => number) {
   if (skill.plans) {
     const stance = chooseStance(world, id, s)
     if (
-      stance &&
       stance !== species.stance &&
       cooldownRemaining(world, id, "stance") === 0
     )
@@ -285,7 +375,7 @@ function think(world: WorldState, id: SpeciesId, random: () => number) {
   for (const abilityId of species.loadout) {
     if (abilityId === "directed-evolution" && offer) continue
     if (abilityBlockedReason(world, id, abilityId)) continue
-    const { score: need, at } = appraise(world, s, abilityId)
+    const { score: need, at } = appraise(world, id, s, abilityId)
     const urgent = need >= 0.8
     if (!urgent && species.dna < ABILITIES[abilityId].dnaCost + profile.reserve)
       continue
@@ -303,15 +393,11 @@ function think(world: WorldState, id: SpeciesId, random: () => number) {
 
   // Pheromones only to retreat. Markers recruit the whole colony, and every attract policy measured
   // worse than none: steering to food crowded one nutrient, steering into fights fed the enemy.
-  if (
-    s.foe &&
-    s.foeDistance < THREAT_RANGE &&
-    (!s.strong || species.personality === "survivor")
-  )
+  if (s.running.length >= 4 && !s.winning)
     applyGameplayAction(world, {
       type: "PLACE_PHEROMONE",
       speciesId: id,
-      position: { ...s.foe.position },
+      position: { ...nearestFoe(s, centreOf(s.running)) },
       mode: "repel",
     })
 }

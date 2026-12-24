@@ -52,7 +52,7 @@ export const TOXIC_BLOOM = {
   radius: 80,
   /** Health damage per second to rival organisms inside the zone. 10 killed nobody (regen + ~105 hp);
    * 30 killed ~2.8 rivals per cast over 6 seeds. */
-  strength: 30,
+  strength: 20,
 } as const
 
 /** Shut down: almost no upkeep and half damage, but no eating, fighting or dividing. */
@@ -204,7 +204,16 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
     ],
     taste: { bloodlust: 1, "directed-evolution": 0.6, mitosis: 0.4 },
     geneWeights: { aggression: 3, mobility: 1 },
-    genome: { aggression: 50, mobility: 25, metabolism: 10, reproduction: 15 },
+    genome: {
+      aggression: 45,
+      mobility: 35,
+      metabolism: 20,
+      reproduction: 25,
+      resilience: 25,
+      perception: 25,
+      cooperation: 15,
+      adaptability: 10,
+    },
   },
   colonizer: {
     name: "Sprawl",
@@ -220,7 +229,16 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
     ],
     taste: { mitosis: 1, conversion: 0.7 },
     geneWeights: { reproduction: 3, mobility: 1, adaptability: 1 },
-    genome: { aggression: 10, mobility: 25, metabolism: 20, reproduction: 45 },
+    genome: {
+      aggression: 15,
+      mobility: 30,
+      metabolism: 25,
+      reproduction: 45,
+      resilience: 20,
+      perception: 25,
+      cooperation: 15,
+      adaptability: 25,
+    },
   },
   survivor: {
     name: "Bastion",
@@ -236,7 +254,16 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
     ],
     taste: { biofilm: 1, regeneration: 0.8, dormancy: 0.8, mitosis: 0.7 },
     geneWeights: { metabolism: 2, resilience: 3, reproduction: 1 },
-    genome: { aggression: 15, mobility: 15, metabolism: 50, reproduction: 20 },
+    genome: {
+      aggression: 20,
+      mobility: 20,
+      metabolism: 35,
+      reproduction: 25,
+      resilience: 45,
+      perception: 20,
+      cooperation: 20,
+      adaptability: 15,
+    },
   },
   hoarder: {
     name: "Granary",
@@ -253,12 +280,14 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
     taste: { conversion: 1, migration: 0.9, mitosis: 0.7 },
     geneWeights: { metabolism: 3, cooperation: 2 },
     genome: {
-      aggression: 10,
-      mobility: 20,
-      metabolism: 40,
-      reproduction: 25,
+      aggression: 20,
+      mobility: 25,
+      metabolism: 30,
+      reproduction: 30,
+      resilience: 20,
+      perception: 20,
       cooperation: 40,
-      perception: 15,
+      adaptability: 15,
     },
   },
   scavenger: {
@@ -279,9 +308,11 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
       aggression: 20,
       mobility: 35,
       metabolism: 20,
-      reproduction: 25,
+      reproduction: 20,
+      resilience: 25,
       perception: 40,
-      cooperation: 10,
+      cooperation: 15,
+      adaptability: 25,
     },
   },
   tactician: {
@@ -305,12 +336,14 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
     },
     geneWeights: { adaptability: 1, aggression: 1, reproduction: 1 },
     genome: {
-      aggression: 30,
-      mobility: 25,
+      aggression: 25,
+      mobility: 20,
       metabolism: 25,
-      reproduction: 30,
-      cooperation: 20,
+      reproduction: 25,
+      resilience: 25,
       perception: 20,
+      cooperation: 20,
+      adaptability: 40,
     },
   },
 }
