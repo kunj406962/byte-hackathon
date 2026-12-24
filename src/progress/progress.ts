@@ -269,15 +269,18 @@ export function createProgress(
         ),
         online: info.mode !== "solo",
       }
+      // Someone walking out counts as a win but shows no skill.
+      const walkover = result.reason === "forfeit"
       const earned = ACHIEVEMENTS.filter(
-        ({ id, test }) => !profile.achievements.includes(id) && test(feat),
+        ({ id, test }) =>
+          !walkover && !profile.achievements.includes(id) && test(feat),
       ).map(({ id }) => id)
       profile.achievements.push(...earned)
 
       // Time played counts most, so a loss is never wasted.
       const experience =
         Math.round(elapsedSeconds / 6) +
-        { win: 40, draw: 25, loss: 15 }[outcome] +
+        (walkover ? 0 : { win: 40, draw: 25, loss: 15 }[outcome]) +
         found.length * 15 +
         earned.length * 20
       profile.experience += experience

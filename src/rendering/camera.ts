@@ -18,12 +18,15 @@ export type Camera = ReturnType<typeof createCamera>
 export function createCamera() {
   let width = 1
   let height = 1
+  /** The free area between HUD bars: its centre line and height. */
+  let middle = 0.5
+  let free = 1
   let radius = 400
   const now: Pose = { x: radius, y: radius, span: 1 }
   const goal: Pose = { ...now }
 
   const scaleOf = ({ span }: Pose) =>
-    (Math.min(width, height) * (1 - MARGIN)) / (2 * radius * span)
+    (Math.min(width, free) * (1 - MARGIN)) / (2 * radius * span)
 
   /** The closer the view, the further it may roam; at 1x it is centred. */
   function bound(pose: Pose) {
@@ -56,10 +59,20 @@ export function createCamera() {
     get height() {
       return height
     },
+    /** Screen y the view is centred on, and the height left free by the HUD around it. */
+    get middle() {
+      return middle
+    },
+    get free() {
+      return free
+    },
 
-    resize(w: number, h: number) {
+    resize(w: number, h: number, inset = { top: 0, bottom: 0 }) {
       width = Math.max(1, w)
       height = Math.max(1, h)
+      // Tall HUDs on short screens may overlap the dish rather than shrink it away.
+      free = Math.max(height / 2, height - inset.top - inset.bottom)
+      middle = (height + inset.top - inset.bottom) / 2
     },
 
     /** A dish of another size starts from the default view. */
@@ -79,19 +92,19 @@ export function createCamera() {
 
     toWorld: (sx: number, sy: number) => ({
       x: now.x + (sx - width / 2) / scaleOf(now),
-      y: now.y - (sy - height / 2) / scaleOf(now),
+      y: now.y - (sy - middle) / scaleOf(now),
     }),
 
     toScreen: (x: number, y: number) => ({
       x: width / 2 + (x - now.x) * scaleOf(now),
-      y: height / 2 - (y - now.y) * scaleOf(now),
+      y: middle - (y - now.y) * scaleOf(now),
     }),
 
-    zoomBy(factor: number, sx = width / 2, sy = height / 2) {
+    zoomBy(factor: number, sx = width / 2, sy = middle) {
       const at = camera.toWorld(sx, sy)
       goal.span = Math.min(1, Math.max(1 / MAX_ZOOM, goal.span / factor))
       goal.x = at.x - (sx - width / 2) / scaleOf(goal)
-      goal.y = at.y + (sy - height / 2) / scaleOf(goal)
+      goal.y = at.y + (sy - middle) / scaleOf(goal)
       bound(goal)
     },
 

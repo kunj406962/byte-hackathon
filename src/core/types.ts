@@ -270,7 +270,8 @@ export type AdaptationId =
   | "gene-splicer"
 
 export interface MatchResult {
-  reason: "time" | "elimination"
+  /** `forfeit`: a ranked opponent left. */
+  reason: "time" | "elimination" | "forfeit"
   winnerIds: SpeciesId[]
   population: Population
 }

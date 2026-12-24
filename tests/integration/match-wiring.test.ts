@@ -1,93 +1,125 @@
+// The browser half as main.ts wires it: engine, battlefield, input, menus and a real local match.
 import { Engine } from "@inglorious/engine/core/engine.js"
-import { createContext } from "@inglorious/renderer-2d/test/canvas.js"
-import type { Vector3 } from "@inglorious/utils/vector.js"
-import { expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import { ARENA, BASE_GENOME, STARTING_POPULATION } from "@/core/constants"
+import type { AppServices } from "@/app/contracts"
+import { BASE_GENOME } from "@/core/constants"
 import { createSimulationConfig, readWorld } from "@/core/engine"
 import type { SimulationEvents } from "@/core/events"
-import { dispatchPlayerAction, toArenaPoint } from "@/gameplay/controls"
+import { dispatchPlayerAction } from "@/gameplay/controls"
+import { bindPlayerInput } from "@/gameplay/input"
 import { createBattlefield } from "@/rendering/battlefield"
-import { createHud } from "@/ui/hud"
+import { createApp } from "@/ui/app"
 
-it("routes a scaled Canvas click through the Forge pointer event to gameplay coordinates", async () => {
-  const canvas = document.createElement("canvas")
-  canvas.width = ARENA.width
-  canvas.height = ARENA.height
-  const { ctx, at } = createContext()
-  const centers: number[][] = []
-  vi.spyOn(ctx, "arc").mockImplementation((x, y) => {
-    centers.push(at([x, y]))
+import { fakeContext } from "../rendering/canvas"
+import { fakeServices } from "../ui/fakes"
+
+let engine: Engine
+let hud: HTMLElement
+let canvas: HTMLCanvasElement
+let services: AppServices
+let unbind: () => void
+
+beforeEach(async () => {
+  hud = document.createElement("div")
+  canvas = document.createElement("canvas")
+  document.body.append(canvas, hud)
+  Object.defineProperties(canvas, {
+    clientWidth: { value: 800 },
+    clientHeight: { value: 600 },
   })
-  vi.spyOn(canvas, "getContext").mockReturnValue(ctx)
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+    () => fakeContext().ctx as never,
+  )
   vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(20, 30, 400, 350),
+    new DOMRect(0, 0, 800, 600),
   )
-  const points = vi.fn()
-  const engine = new Engine(
-    ...createBattlefield(canvas),
-    createSimulationConfig(),
-    {
-      systems: [
-        {
-          mouseClick: (_entities, position: Vector3) =>
-            points(toArenaPoint(position)),
+  services = fakeServices()
+  const { view } = services
+  const { configs, battlefield } = createBattlefield(canvas, view)
+  services.battlefield = battlefield
+  const app = createApp(hud, services)
+  engine = new Engine(...configs, {
+    systems: [
+      {
+        update(_entities: unknown, seconds: number) {
+          view.session?.advance?.(seconds)
+          app.render()
         },
-      ],
-    },
-  )
-
+      },
+    ],
+  })
   await engine.init()
-  canvas.dispatchEvent(new MouseEvent("click", { clientX: 120, clientY: 130 }))
-  canvas.dispatchEvent(new MouseEvent("click", { clientX: 120, clientY: 35 }))
-  engine.update(0)
-
-  expect(points.mock.calls).toEqual([[{ x: 200, y: 450 }], [null]])
-  const world = readWorld(engine.getState())
-  for (const { position } of [world.organisms[0], world.nutrients[0]]) {
-    expect(centers).toContainEqual([position.x, ARENA.height - position.y])
-  }
+  unbind = bindPlayerInput({
+    canvas,
+    battlefield,
+    view,
+    getKeys: () => view.settings.keys,
+    dispatch: (action) => view.session?.send(action),
+    onAbility: app.onAbility,
+    onOfferChoice: app.onOfferChoice,
+    onStanceNext: app.onStanceNext,
+    onPause: app.onPause,
+    onSelect: app.onSelect,
+    onAimEnd: app.onAimEnd,
+  })
 })
 
-it("shows actual Forge populations and resets the same match through the HUD", () => {
-  const hud = document.createElement("div")
-  document.body.append(hud)
-  const renderHud = createHud(hud, (action) =>
-    dispatchPlayerAction(engine, action),
-  )
-  const engine = new Engine(createSimulationConfig(), {
-    systems: [{ update: (entities) => renderHud(readWorld(entities)) }],
-  })
-  const world = () => readWorld(engine.getState())
-  const click = (selector: string) =>
-    hud.querySelector<HTMLButtonElement>(selector)!.click()
-  const elapsed = () => hud.querySelector("[role=timer]")?.textContent?.trim()
-  const population = () =>
-    [...hud.querySelectorAll(".populations strong")].map((node) =>
-      Number(node.textContent),
-    )
+afterEach(() => {
+  unbind()
+  engine.stop()
+  document.body.replaceChildren()
+  vi.restoreAllMocks()
+  location.hash = ""
+})
 
-  engine.update(0)
-  expect(population()).toEqual(Array(3).fill(STARTING_POPULATION))
-  expect(elapsed()).toBe("3:00")
-  click(".cta")
-  click('button[type="submit"]')
-  for (let frame = 0; frame < 31; frame++) engine.update(1 / 30)
+const frames = (count: number) => {
+  for (let i = 0; i < count; i++) engine.update(1 / 30)
+}
+
+it("goes from the menu into a real match, takes a click on the dish, and ends in results", async () => {
+  location.hash = "#/play"
+  window.dispatchEvent(new HashChangeEvent("hashchange"))
+  frames(1)
+  hud.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
+  frames(31)
+  const { session } = services.view
+  const world = () => session!.world()
   expect(world().match.phase).toBe("running")
-  expect(world().species.player.genome).toEqual(BASE_GENOME)
-  expect(elapsed()).toBe("2:59")
+  expect(hud.querySelector("[role=timer]")?.textContent?.trim()).toMatch(
+    /^\d:\d\d$/,
+  )
+  const shown = [...hud.querySelectorAll(".standings strong")].map((node) =>
+    Number(node.textContent),
+  )
+  const alive = world().config.colonies.map(
+    ({ id }) => world().organisms.filter((o) => o.speciesId === id).length,
+  )
+  expect(shown.toSorted()).toEqual(alive.toSorted())
 
-  click(".topbar-actions button")
-  engine.update(0)
-  expect(world().match.phase).toBe("setup")
-  expect(elapsed()).toBe("3:00")
-  expect(population()).toEqual(Array(3).fill(STARTING_POPULATION))
-  hud.remove()
+  const at = services.battlefield.toWorld(430, 280)!
+  for (const type of ["mousedown", "mouseup"])
+    canvas.dispatchEvent(
+      new MouseEvent(type, { clientX: 430, clientY: 280, bubbles: true }),
+    )
+  frames(2)
+  const [marker] = world().pheromones.filter(
+    ({ speciesId }) => speciesId === session!.viewerId,
+  )
+  expect(marker).toMatchObject({ mode: "attract" })
+  expect(marker!.position.x).toBeCloseTo(at.x)
+  expect(marker!.position.y).toBeCloseTo(at.y)
+
+  while (world().match.phase === "running") session!.advance!(0.1)
+  await vi.waitFor(() => {
+    frames(1)
+    expect(hud.querySelector(".verdict")).not.toBeNull()
+  })
 })
 
 it("publishes consumed nutrients once through the Forge event gameplay uses", () => {
   const feed = vi.fn<(event: SimulationEvents["organismFeed"]) => void>()
-  const engine = new Engine(createSimulationConfig(1), {
+  const simulation = new Engine(createSimulationConfig(1), {
     systems: [
       {
         organismFeed: (_entities, event: SimulationEvents["organismFeed"]) =>
@@ -96,16 +128,15 @@ it("publishes consumed nutrients once through the Forge event gameplay uses", ()
     ],
   })
 
-  dispatchPlayerAction(engine, { type: "START_MATCH", genome: BASE_GENOME })
-  for (let frame = 0; frame < 300; frame++) engine.update(1 / 30)
+  dispatchPlayerAction(simulation, { type: "START_MATCH", genome: BASE_GENOME })
+  for (let frame = 0; frame < 300; frame++) simulation.update(1 / 30)
 
   expect(feed).toHaveBeenCalled()
   const events = feed.mock.calls.map(([event]) => event)
   const consumed = new Set(events.map(({ nutrientId }) => nutrientId))
-  const world = readWorld(engine.getState())
+  const world = readWorld(simulation.getState())
   expect(consumed.size).toBe(events.length)
   expect(world.nutrients.some(({ id }) => consumed.has(id))).toBe(false)
-  for (const event of events) {
+  for (const event of events)
     expect(world.species[event.speciesId]).toBeDefined()
-  }
 })

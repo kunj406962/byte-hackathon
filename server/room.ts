@@ -535,7 +535,7 @@ export class Room {
       ]),
     )
     const result = natural ?? {
-      reason: "elimination" as const,
+      reason: "forfeit" as const,
       population,
       winnerIds: match.config.colonies
         .map(({ id }) => id)
@@ -602,7 +602,7 @@ export class Room {
     this.announce()
     log("info", "match.end", {
       match: match.id,
-      reason: quit ? "forfeit" : result.reason,
+      reason: result.reason,
       ticks: world.tick,
       winners: result.winnerIds,
     })

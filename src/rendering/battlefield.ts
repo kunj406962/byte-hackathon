@@ -938,13 +938,13 @@ export function createBattlefieldRenderer() {
     // Everything of ours is off screen: point at it from the edge.
     const inset = 46
     const dx = at.x - camera.width / 2
-    const dy = at.y - camera.height / 2
+    const dy = at.y - camera.middle
     const reach = Math.min(
       (camera.width / 2 - inset) / Math.max(1, Math.abs(dx)),
-      (camera.height / 2 - inset) / Math.max(1, Math.abs(dy)),
+      (camera.free / 2 - inset) / Math.max(1, Math.abs(dy)),
     )
     const x = camera.width / 2 + dx * reach
-    const y = camera.height / 2 + dy * reach
+    const y = camera.middle + dy * reach
     const a = Math.atan2(dy, dx)
     ctx.fillStyle = own.color
     ctx.beginPath()
@@ -1021,7 +1021,7 @@ export function createBattlefieldRenderer() {
     // One transform for the whole dish: arena units, y handled by drawing at -y.
     const k = camera.scale * dpr
     const e = (camera.width / 2) * dpr - camera.x * k
-    const f = (camera.height / 2) * dpr + camera.y * k
+    const f = camera.middle * dpr + camera.y * k
     const px = 1 / camera.scale
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.globalAlpha = 1
@@ -1079,7 +1079,8 @@ export function createBattlefieldRenderer() {
     drawFood(scene, simple)
 
     const halfWidth = camera.width / 2 / camera.scale + 24
-    const halfHeight = camera.height / 2 / camera.scale + 24
+    const halfHeight =
+      Math.max(camera.middle, camera.height - camera.middle) / camera.scale + 24
     let visible = 0
     for (const colony of colonies) {
       colony.shown = colony.cells.filter(
@@ -1160,7 +1161,7 @@ export function createBattlefield(
     const height = Math.max(1, Math.round(size.height * dpr))
     if (canvas.width !== width) canvas.width = width
     if (canvas.height !== height) canvas.height = height
-    camera.resize(size.width, size.height)
+    camera.resize(size.width, size.height, view.inset)
     renderFrame(ctx, view, camera, {
       dpr,
       now: performance.now() / 1000,

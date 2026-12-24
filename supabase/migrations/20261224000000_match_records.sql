@@ -23,7 +23,7 @@ create table swarm.matches (
   id uuid primary key,
   ranked boolean not null,
   biome text not null,
-  reason text not null check (reason in ('time', 'elimination')),
+  reason text not null check (reason in ('time', 'elimination', 'forfeit')),
   ticks integer not null check (ticks >= 0),
   -- The full match setup, seed included.
   config jsonb not null,
