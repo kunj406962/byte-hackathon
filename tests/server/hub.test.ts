@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { randomUUID } from "node:crypto"
+
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { MemoryStore } from "../../server/store"
@@ -26,6 +28,56 @@ beforeEach(() => {
 afterEach(shutDown)
 
 describe("connecting", () => {
+  it("requires provider verification on every account connection and never downgrades a rejected token to guest", async () => {
+    const id = randomUUID()
+    await serve({
+      verifyAccount: async (token) => {
+        if (token !== "valid") throw new Error("invalid")
+        return { id, expiresAt: Date.now() + 60_000 }
+      },
+    })
+    const account = await raw()
+    account.send({
+      t: "hello",
+      v: PROTOCOL_VERSION,
+      name: "Ann",
+      accessToken: "valid",
+    })
+    await until(() => account.messages.length)
+    const welcome = account.messages[0] as Extract<
+      ServerMessage,
+      { t: "welcome" }
+    >
+    expect(welcome.playerId).toBe(id)
+    const replay = await raw()
+    replay.send({
+      t: "hello",
+      v: PROTOCOL_VERSION,
+      name: "Guest",
+      token: welcome.token,
+    })
+    await until(() => replay.messages.length)
+    expect(replay.messages[0]).not.toMatchObject({ playerId: id })
+    const invalid = await raw()
+    invalid.send({
+      t: "hello",
+      v: PROTOCOL_VERSION,
+      name: "Bad",
+      accessToken: "invalid",
+    })
+    await until(() => invalid.closed() === 1008)
+    expect(invalid.messages).toHaveLength(0)
+    const otherDevice = await raw()
+    otherDevice.send({
+      t: "hello",
+      v: PROTOCOL_VERSION,
+      name: "Ann",
+      accessToken: "valid",
+    })
+    await until(() => otherDevice.messages.length)
+    expect(otherDevice.messages[0]).toMatchObject({ playerId: id })
+  })
+
   it("greets a guest and measures latency", async () => {
     await serve()
     const ann = join("  Ann ")

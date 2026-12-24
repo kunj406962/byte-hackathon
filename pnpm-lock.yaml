@@ -181,6 +181,9 @@ importers:
       '@inglorious/web':
         specifier: ^6.33.0
         version: 6.33.0(@inglorious/store@12.9.6(@inglorious/utils@5.10.0))
+      jose:
+        specifier: ^6.3.1
+        version: 6.3.1
       lit-html:
         specifier: ^3.3.3
         version: 3.3.3
@@ -843,6 +846,9 @@ packages:
 
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
+
+  jose@6.3.1:
+    resolution: {integrity: sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==}
 
   jsdom@31.0.1:
     resolution: {integrity: sha512-CbhJL8ZQg3eKswxSZth4QO9tW0jPIhmR0vtSXQSbKSfWbwIT6hoRc17wdHIVTQ43KI0mdV5iTJr3281IDgVZ5g==}
@@ -1886,6 +1892,8 @@ snapshots:
   is-potential-custom-element-name@1.0.1: {}
 
   isexe@2.0.0: {}
+
+  jose@6.3.1: {}
 
   jsdom@31.0.1:
     dependencies:

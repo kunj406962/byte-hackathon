@@ -9,6 +9,20 @@ const parse = (value: unknown) => parseClientMessage(JSON.stringify(value))
 const genome = strain(SPECIES_PRESETS.predator)
 
 describe("client messages", () => {
+  it("bounds account credentials and preserves them only as credentials", () => {
+    expect(
+      parse({
+        t: "hello",
+        v: 1,
+        name: "Ann",
+        accessToken: "signed",
+        playerId: "someone",
+      }),
+    ).toEqual({ t: "hello", v: 1, name: "Ann", accessToken: "signed" })
+    for (const accessToken of [null, 123, "", "x".repeat(6001)])
+      expect(parse({ t: "hello", v: 1, name: "Ann", accessToken })).toBeNull()
+  })
+
   it("accepts well-formed messages and drops unknown fields", () => {
     expect(
       parse({

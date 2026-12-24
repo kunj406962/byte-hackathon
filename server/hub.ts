@@ -14,6 +14,7 @@ import {
   PROTOCOL_VERSION,
   QUEUES,
 } from "../src/net/protocol"
+import type { AccountIdentity } from "./auth"
 import { Bucket } from "./limits"
 import { log } from "./log"
 import { Player } from "./player"
@@ -23,6 +24,7 @@ import type { Store } from "./store"
 import { Tokens } from "./tokens"
 
 export interface HubOptions {
+  verifyAccount?: (token: string) => Promise<AccountIdentity>
   secret: string
   store: Store
   /** Exact browser origins allowed to connect; null allows any (local development). */
@@ -64,6 +66,7 @@ interface Connection {
   address: string
   player: Player | null
   greeting: boolean
+  expiry?: NodeJS.Timeout
   alive: boolean
   messages: Bucket
   /** Creating, joining and queueing cost more than playing. */
@@ -188,6 +191,7 @@ export class Hub {
     socket.on("error", () => socket.terminate())
     socket.on("close", () => {
       clearTimeout(hello)
+      clearTimeout(connection.expiry)
       this.connections.delete(connection)
       this.disconnected(connection)
     })
@@ -228,7 +232,32 @@ export class Hub {
       return
     }
     const known = message.token ? this.tokens.verify(message.token) : null
-    const { id, token } = this.tokens.issue(known ?? undefined)
+    let account: AccountIdentity | null = null
+    if (message.accessToken !== undefined) {
+      try {
+        if (!this.options.verifyAccount) throw new Error("Accounts unavailable")
+        account = await this.options.verifyAccount(message.accessToken)
+        if (account.expiresAt <= Date.now()) throw new Error("Expired account")
+      } catch {
+        socket.close(1008, "Sign in with a verified account")
+        return
+      }
+    }
+    // Account reconnects always require a fresh provider token.
+    const identity = this.tokens.issue(
+      account
+        ? `account:${account.id}`
+        : known?.startsWith("account:")
+          ? undefined
+          : (known ?? undefined),
+    )
+    const id = account?.id ?? identity.id
+    const token = identity.token
+    if (account)
+      connection.expiry = setTimeout(
+        () => socket.close(1008, "Refresh account sign-in"),
+        Math.min(2 ** 31 - 1, account.expiresAt - Date.now()),
+      )
     const name = message.name || `Culture ${randomInt(100, 1000)}`
     let rating = START_RATING
     try {

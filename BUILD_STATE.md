@@ -86,3 +86,13 @@ Final local evidence including the stall-recovery fix: 458 tests passed, nine is
 CI exposed a stall-recovery lag of 30 ticks (existing assertion requires fewer than 20). Increased bounded playback catch-up to 3x so buffered post-stall frames recover promptly. The assertion is unchanged. Revalidation passed locally, including the full browser suite.
 
 Stall-recovery regression now uses a deterministic buffered 1.5-second interruption. It fails with the previous catch-up speed (27 ticks behind) and passes with the fix, retaining the fewer-than-20-tick requirement. The real-socket delay, jitter and disconnection assertions remain unchanged.
+
+## Resume checkpoint — verified identity increment
+
+Resumed cleanly at b5fd5ea. Neon directory still reports not connected, no Neon CLI or environment credentials were available, and the browser host remains unavailable. Render quota is still inaccessible. Requested Neon connection and remaining shared Render Free hours/bandwidth again, without provisioning or changing existing services. PR #14 remains draft.
+
+Implemented an independently testable server identity slice using the published Neon JWT API and jose. NEON_AUTH_BASE_URL configures the branch-specific JWKS URL, issuer and audience. Sign-in requires a signed, unexpired EdDSA JWT for an authenticated, email-verified, non-banned UUID identity. Account reconnect tokens cannot be reused as guest credentials. Connections expire with the provider JWT. DATABASE_URL is required when enabling accounts. The existing PostgreSQL store uses the verified account UUID for durable ratings and results.
+
+This increment does not add the browser sign-in UI, progression synchronization, saved-genome synchronization, account history or guest migration. These remain release gates. No hosted Neon identity or persistence claim is made. Unit tests use locally signed test JWTs and real local WebSockets. Configure the provider branch before implementing and validating the browser cookie/proxy flow, particularly WebKit cross-site cookie behavior. Provider JWTs remain valid until expiry, up to the provider's token lifetime, after remote sign-out or role changes.
+
+Identity increment validation: 462 tests passed with eight service-dependent skips, typecheck/lint/browser build/server build passed. Existing database and browser acceptance were not redundantly rerun because their providers and UI were not changed. Live account, cross-device and hosted checks remain pending.

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { createServer, type ServerResponse } from "node:http"
 
 import { PROTOCOL_VERSION } from "../src/net/protocol"
+import { neonIdentity } from "./auth"
 import { Hub } from "./hub"
 import { log } from "./log"
 import { MemoryStore, PostgresStore } from "./store"
@@ -21,7 +22,12 @@ if (production && !(env.SESSION_SECRET && list?.length)) {
 const store = env.DATABASE_URL
   ? new PostgresStore(env.DATABASE_URL)
   : new MemoryStore()
+if (env.NEON_AUTH_BASE_URL && !env.DATABASE_URL)
+  throw new Error("Account sign-in requires DATABASE_URL")
 const hub = new Hub({
+  verifyAccount: env.NEON_AUTH_BASE_URL
+    ? neonIdentity(env.NEON_AUTH_BASE_URL)
+    : undefined,
   store,
   secret: env.SESSION_SECRET ?? randomBytes(32).toString("hex"),
   origins: list?.length ? new Set(list) : null,

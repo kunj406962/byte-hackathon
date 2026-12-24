@@ -52,7 +52,13 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   : never
 
 export type ClientMessage =
-  | { t: "hello"; v: number; name: string; token?: string }
+  | {
+      t: "hello"
+      v: number
+      name: string
+      token?: string
+      accessToken?: string
+    }
   | { t: "ping"; at: number }
   | { t: "rooms" }
   | { t: "leaderboard" }
@@ -244,10 +250,20 @@ export function parseClientMessage(text: string): ClientMessage | null {
   switch (v.t) {
     case "hello":
       if (!isInt(v.v, 0, 1e6)) return null
+      if (
+        v.accessToken !== undefined &&
+        (typeof v.accessToken !== "string" ||
+          !v.accessToken.length ||
+          v.accessToken.length > 6000)
+      )
+        return null
       return {
         t: "hello",
         v: v.v,
         name: cleanName(v.name),
+        ...(typeof v.accessToken === "string" && {
+          accessToken: v.accessToken,
+        }),
         ...(typeof v.token === "string" &&
           v.token.length <= 256 && { token: v.token }),
       }

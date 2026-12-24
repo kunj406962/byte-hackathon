@@ -43,3 +43,11 @@ The initial five-room run overlapped other verification and had 16 skipped ticks
 The final isolated five-room run used ten human socket clients, eight colonies per room, a 20-second warm-up and 60-second measurement window. It sustained 10 snapshots/s, P95 frame gap 102.9 ms, P95 acknowledgement 35.5 ms, P95 server tick 5.861 ms, maximum tick 7.684 ms, RSS 122 MB and zero skipped ticks. Wire traffic averaged 13.2 KB/s/player. Raw measurements are in ascension-benchmarks.json. This is a successful five-room local sample, not a measured saturation limit or hosted capacity result.
 
 Stall-recovery regression now uses a deterministic buffered 1.5-second interruption. It fails with the previous catch-up speed (27 ticks behind) and passes with the fix, retaining the fewer-than-20-tick requirement. The real-socket delay, jitter and disconnection assertions remain unchanged.
+
+## Verified server identity increment
+
+The match server now accepts an optional accessToken in the hello message. With NEON_AUTH_BASE_URL configured, it verifies Neon JWT signatures, branch issuer/audience, expiration, authenticated role, verified email and ban status using jose. Provider tokens establish the player UUID server-side. Account-issued reconnect credentials never authorize a guest session. Account sockets close when their JWT expires. Configuring accounts requires DATABASE_URL. Guest-only operation is unchanged when auth configuration is absent.
+
+Locally signed JWT tests cover wrong issuer/audience, expiration, tampering, unverified email, banned users and anonymous roles. Real socket tests cover rejected tokens, independent account reconnects, and refusal to authorize accounts through guest tokens. These are local tests, with no live Neon account verification yet. Browser sign-in and cross-device data integration remain unfinished. JWT revocation or provider sign-out can take until token expiration to affect an already issued token.
+
+Provider API reference: https://neon.com/docs/auth/guides/plugins/jwt
