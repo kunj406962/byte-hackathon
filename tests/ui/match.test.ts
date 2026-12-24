@@ -5,7 +5,9 @@ import { isMatchConfig } from "@/core/config"
 import type { TacticalAction } from "@/core/events"
 import type { WorldState } from "@/core/types"
 import { CHALLENGES, PLAYER_ID, soloConfig } from "@/ui/challenges"
+import { createObserver } from "@/ui/observer"
 import { PRESETS } from "@/ui/parts"
+import { buildReport } from "@/ui/report"
 
 import { fakeNet, onlineSession, playOut, room } from "./fakes"
 import { mount } from "./mount"
@@ -179,10 +181,10 @@ describe("results", () => {
     page.draw()
     const world = local.world() as unknown as WorldState
     world.match = {
-      ...world.match,
       phase: "finished",
+      elapsedSeconds: world.match.elapsedSeconds,
       result: { reason: "forfeit", winnerIds: [PLAYER_ID], population: {} },
-    } as WorldState["match"]
+    }
     page.draw()
     const rival = world.config.colonies[1]!.name
     expect(page.text()).toContain(`${rival} left the match.`)
@@ -191,6 +193,29 @@ describe("results", () => {
     expect(page.text()).not.toContain("cells to")
     expect(page.text()).toContain("Session rating +12")
     expect(page.text()).toContain("reset when the match server restarts")
+  })
+
+  it("scores a team match by side, not by its two largest colonies", () => {
+    const config = soloConfig(
+      { ...quick(), biome: "basin", rivals: 3, difficulty: "easy" },
+      PRESETS[0]!,
+      "Ada",
+    )
+    config.colonies.forEach((colony, i) => (colony.team = i % 2))
+    const { session } = onlineSession(createLocalSession(config, PLAYER_ID))
+    const world = session.world() as unknown as WorldState
+    const [a, b, c, d] = config.colonies.map(({ id }) => id)
+    world.match = {
+      phase: "finished",
+      elapsedSeconds: 60,
+      result: {
+        reason: "time",
+        winnerIds: [a!, c!],
+        population: { [a!]: 30, [b!]: 9, [c!]: 25, [d!]: 4 },
+      },
+    }
+    const report = buildReport(world, PLAYER_ID, PLAYER_ID, createObserver())
+    expect(report.score).toBe("55 cells to 13 after 1:00.")
   })
 
   it("records a finished match exactly once", () => {
