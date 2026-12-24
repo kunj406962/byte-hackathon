@@ -28,6 +28,8 @@ export interface Session {
   readonly clock: SessionClock | null
   /** Replays only. */
   readonly timeline?: ReplayTimeline
+  /** Moves local time forward; called once per frame by the app loop. */
+  advance?(seconds: number): void
   dispose(): void
 }
 
@@ -117,6 +119,14 @@ export interface QueueView {
   aiOfferIn: number | null
 }
 
+export interface Leader {
+  name: string
+  rating: number
+  wins: number
+  losses: number
+  draws: number
+}
+
 export interface NetState {
   status: "offline" | "connecting" | "online" | "reconnecting" | "incompatible"
   me: { playerId: string; name: string; rating: number | null } | null
@@ -124,6 +134,10 @@ export interface NetState {
   room: RoomView | null
   queue: QueueView | null
   rooms: readonly RoomSummary[]
+  /** Best rated duellists, best first; null until asked for. */
+  leaders: readonly Leader[] | null
+  /** False when ratings last only until the server restarts. */
+  ratingsKept: boolean
   /** Latest problem in words a player can act on. */
   notice: string | null
 }
@@ -142,6 +156,7 @@ export interface NetClient {
   connect(name: string): void
   disconnect(): void
   refreshRooms(): void
+  refreshLeaders(): void
   createRoom(settings: RoomSettings): void
   joinRoom(code: string, spectate?: boolean): void
   leaveRoom(): void
@@ -286,6 +301,8 @@ export interface BattlefieldView {
   selectedId: string | null
   /** Ability waiting for a target: shows its area under the pointer. */
   aiming: AbilityId | null
+  /** CSS pixels the HUD covers above and below; the dish is fitted between them. */
+  inset?: { top: number; bottom: number }
 }
 
 export interface Battlefield {

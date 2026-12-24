@@ -15,6 +15,7 @@ import { beginMatch } from "@/core/match"
 import type {
   Genome,
   MatchConfig,
+  MatchResult,
   Population,
   SpeciesId,
   WorldSnapshot,
@@ -135,7 +136,7 @@ export function checkInvariants(world: WorldSnapshot, allowOverCap = false) {
 export interface MatchReport {
   seed: number
   finished: boolean
-  reason: "time" | "elimination" | null
+  reason: MatchResult["reason"] | null
   winnerIds: SpeciesId[]
   seconds: number
   final: Population

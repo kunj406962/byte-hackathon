@@ -19,6 +19,7 @@ import type {
   Gene,
   Genome,
   MatchConfig,
+  MatchResult,
   Personality,
   Stance,
   WorldState,
@@ -50,7 +51,7 @@ export interface Outcome {
   seed: number
   biome: BiomeId
   seconds: number
-  reason: "time" | "elimination"
+  reason: MatchResult["reason"]
   colonies: Record<string, ColonyOutcome>
 }
 

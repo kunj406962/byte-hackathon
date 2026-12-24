@@ -31,6 +31,8 @@ export type PlayerAction =
     }
   | { type: "SELECT_MUTATION"; speciesId: SpeciesId; mutationId: string }
   | { type: "SET_STANCE"; speciesId: SpeciesId; stance: Stance }
+  /** Match server only: the AI covers for a player who left, and hands back when they return. */
+  | { type: "SET_CONTROLLER"; speciesId: SpeciesId; controller: "human" | "ai" }
   /** Sandbox matches only. */
   | { type: "SANDBOX_TOOL"; tool: SandboxTool; position?: Point }
 
