@@ -112,6 +112,25 @@ describe("mouse", () => {
     ])
   })
 
+  it("attacks when pressed on a rival, but not on its own cells", () => {
+    world.organisms.find((o) => o.speciesId === "c0")!.position = {
+      x: 300,
+      y: 50,
+    }
+    world.organisms.find((o) => o.speciesId !== "c0")!.position = {
+      x: 90,
+      y: 50,
+    }
+    for (const x of [300, 90]) {
+      mouse("mousedown", x)
+      mouse("mouseup", x)
+    }
+    expect(on.dispatch.mock.calls.flat()).toEqual([
+      pheromone("attract", 300),
+      pheromone("hunt", 90),
+    ])
+  })
+
   it("drags the group under the pointer to where it is let go", () => {
     mouse("mousedown", 40)
     mouse("mousemove", 90)

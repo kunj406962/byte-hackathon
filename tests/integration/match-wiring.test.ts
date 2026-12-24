@@ -10,6 +10,7 @@ import { createSimulationConfig, readWorld } from "@/core/engine"
 import type { SimulationEvents } from "@/core/events"
 import { dispatchPlayerAction } from "@/gameplay/controls"
 import { bindPlayerInput } from "@/gameplay/input"
+import { signalAt } from "@/gameplay/view"
 import { createBattlefield } from "@/rendering/battlefield"
 import { createApp } from "@/ui/app"
 
@@ -101,6 +102,8 @@ it("goes from the menu into a real match, takes a click on the dish, and ends in
   expect(shown.toSorted()).toEqual(alive.toSorted())
 
   const at = services.battlefield.toWorld(430, 280)!
+  // The seed is random, so a rival may be under the click, which makes it an attack.
+  const mode = signalAt(world(), session!.viewerId!, at)
   for (const type of ["mousedown", "mouseup"])
     canvas.dispatchEvent(
       new MouseEvent(type, { clientX: 430, clientY: 280, bubbles: true }),
@@ -109,7 +112,7 @@ it("goes from the menu into a real match, takes a click on the dish, and ends in
   const [marker] = world().pheromones.filter(
     ({ speciesId }) => speciesId === session!.viewerId,
   )
-  expect(marker).toMatchObject({ mode: "attract" })
+  expect(marker).toMatchObject({ mode })
   expect(marker!.position.x).toBeCloseTo(at.x)
   expect(marker!.position.y).toBeCloseTo(at.y)
 
