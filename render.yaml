@@ -26,7 +26,7 @@ services:
       - key: TRUST_PROXY
         value: "1"
       - key: SHUTDOWN_GRACE_MS
-        value: "55000"
+        value: "40000"
       - key: SESSION_SECRET
         generateValue: true
       - key: ALLOWED_ORIGINS

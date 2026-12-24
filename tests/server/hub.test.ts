@@ -156,10 +156,43 @@ describe("matchmaking", () => {
     await until(() => ann.state.room?.ranked && ben.state.room?.ranked)
     expect(ann.state.queue).toBeNull()
     expect(ann.state.room!.phase).toBe("countdown")
+    expect(ann.state.room!.code).toBe(ben.state.room!.code)
+    expect(hub.stats().rooms).toBe(1)
 
     // Ben backs out: Ann is searching again rather than stuck in an empty room.
     ben.leaveRoom()
     await until(() => ann.state.queue?.searching === 1 && !ann.state.room)
+  })
+
+  it("pairs everyone waiting, each exactly once", async () => {
+    await serve({ countdownMs: 5000 })
+    const people = ["A", "B", "C", "D", "E"].map((name) => join(name))
+    await Promise.all(people.map(online))
+    for (const person of people) person.enterQueue("duel")
+    await until(() => people.filter((p) => p.state.room).length === 4)
+    expect(hub.stats()).toMatchObject({ rooms: 2, searching: 1 })
+    const codes = people.flatMap((p) => p.state.room?.code ?? [])
+    expect(new Set(codes).size).toBe(2)
+    expect(people.find((p) => !p.state.room)!.state.queue?.searching).toBe(1)
+  })
+
+  it("starts free-for-all and team matches once four people wait", async () => {
+    await serve({ countdownMs: 300 })
+    for (const mode of ["ffa", "teams"] as const) {
+      const people = [1, 2, 3, 4].map((n) => join(`${mode}${n}`))
+      await Promise.all(people.map(online))
+      for (const person of people) person.enterQueue(mode)
+      await until(() => people.every((p) => p.session))
+      const { config } = see(people[0]!)
+      expect(config.colonies.map((c) => c.controller)).toEqual(
+        Array(4).fill("human"),
+      )
+      expect(new Set(config.colonies.map((c) => c.team)).size).toBe(
+        mode === "teams" ? 2 : 4,
+      )
+      expect(new Set(people.map((p) => p.session!.viewerId)).size).toBe(4)
+      people.forEach((p) => p.leaveRoom())
+    }
   })
 
   it("offers AI only after a wait and never in ranked", async () => {

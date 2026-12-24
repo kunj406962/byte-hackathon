@@ -1,6 +1,7 @@
-// World frames. Fast-changing cells and food are quantised binary; everything that changes rarely is
-// a JSON tail holding only the sections that differ from the previous frame. The stream runs over
-// TCP, so a delta always builds on the frame before it; late joiners start from a keyframe.
+// World frames. Cells and food are quantised binary; everything that changes rarely is a JSON tail
+// holding only the sections that differ from the previous frame. The stream runs over TCP, so a
+// delta always builds on the frame before it: a cell costs 4 bytes, as a step from where the
+// receiver already shows it. Late joiners start from a keyframe.
 import { GENES } from "../core/constants"
 import { phenotype } from "../core/genetics"
 import type {
@@ -17,16 +18,22 @@ import type {
 const KEYFRAME = 1
 const DELTA = 2
 const NONE = 0xffff
-const CELL_BYTES = 13
-const BIRTH_BYTES = 18
+const HEADER_BYTES = 17
+const BIRTH_BYTES = 24
+const CELL_BYTES = 4
 const FOOD_BYTES = 8
-const HEADER_BYTES = 13
-/** Pixels per second per step of a signed byte. */
-const VELOCITY_STEP = 1.6
+/** Positions are eighths of a pixel, so a step byte reaches 15 pixels a frame. */
+const POSITION_STEPS = 8
 const FOOD_STEP = 0.5
 /** Running totals change constantly but are only read by people: about once a second is enough. */
 const SLOW = new Set(["counters", "clades"])
 const SLOW_FRAMES = 10
+
+// Low bits of a cell's state byte are its behaviour; these flags say what follows for it.
+const BEHAVIOR_BITS = 0x0f
+const HAS_TARGET = 0x10
+/** Moved further than a step can say: an absolute position follows. */
+const HAS_POSITION = 0x20
 
 const BEHAVIORS: readonly Behavior[] = [
   "explore",
@@ -64,8 +71,10 @@ export interface Cell {
   seq: number
   x: number
   y: number
+  /** Pixels per second since the previous frame. */
   vx: number
   vy: number
+  /** Shares of the cell's maximum. */
   energy: number
   health: number
   behavior: Behavior
@@ -89,16 +98,31 @@ export interface Frame {
   births: Birth[]
   food: Nutrient[]
   eaten: string[]
+  feeds: { organism: number; nutrient: number }[]
   tail: Tail
 }
 
 const numberOf = (id: string | null) => (id ? Number(id.slice(1)) : NONE)
 const text = new TextEncoder()
 const utf8 = new TextDecoder()
+const byte = (value: number) => Math.min(255, Math.max(0, Math.round(value)))
+const steps = (value: number) => Math.round(value * POSITION_STEPS)
+/** Energy and health take turns, each refreshed every other frame. */
+const showsHealth = (frame: number) => frame % 2 === 1
+
+function vitals(o: Organism) {
+  const { maxEnergy, maxHealth } = phenotype(o.genome)
+  return {
+    energy: byte((o.energy / maxEnergy) * 255),
+    // A living cell never reads as dead.
+    health: Math.max(1, byte((o.health / maxHealth) * 255)),
+  }
+}
 
 /** Encodes one room's stream. All its clients share the same bytes. */
 export class FrameEncoder {
-  private readonly cells = new Set<number>()
+  /** Where receivers show each cell, in position steps and in the order they hold them. */
+  private shown = new Map<number, { x: number; y: number }>()
   private readonly food = new Set<string>()
   private readonly sections = new Map<string, string>()
   private samples = 0
@@ -112,14 +136,14 @@ export class FrameEncoder {
 
   /** The next delta. Keyframes for the same tick must be taken after it. */
   delta(world: WorldState): Uint8Array {
-    const births = world.organisms.filter((o) => !this.cells.has(o.seq))
+    this.frames++
     const food = world.nutrients.filter((n) => !this.food.has(n.id))
     const standing = new Set(world.nutrients.map((n) => n.id))
     const eaten = [...this.food].filter((id) => !standing.has(id))
 
     const tail: Record<string, unknown> = {}
     const complete =
-      this.frames++ % SLOW_FRAMES === 0 || world.match.phase === "finished"
+      this.frames % SLOW_FRAMES === 1 || world.match.phase === "finished"
     for (const [name, value] of Object.entries(sectionsOf(world))) {
       if (!complete && SLOW.has(name)) continue
       const json = JSON.stringify(value)
@@ -129,24 +153,172 @@ export class FrameEncoder {
     }
     if (world.history.length > this.samples)
       tail.samples = publicSamples(world, this.samples)
-    if (this.pending.length > 0) tail.events = this.pending
+    const feeds = this.pending.filter((event) => event.type === "feed")
+    const events = this.pending.filter((event) => event.type !== "feed")
+    if (events.length > 0) tail.events = events
 
+    const before = this.shown
+    const alive = new Set(world.organisms.map((o) => o.seq))
+    const gone = [...before.keys()].filter((seq) => !alive.has(seq))
     this.samples = world.history.length
     this.pending = []
-    this.cells.clear()
-    for (const o of world.organisms) this.cells.add(o.seq)
     for (const n of food) this.food.add(n.id)
     for (const id of eaten) this.food.delete(id)
-    return write(DELTA, world, births, food, eaten, tail)
+
+    // Both sides keep the survivors in order and append newcomers, so cells need no name.
+    this.shown = new Map()
+    const bySeq = new Map(world.organisms.map((o) => [o.seq, o]))
+    const cells = [...before.keys()].flatMap((seq) => bySeq.get(seq) ?? [])
+    const births = world.organisms.filter((o) => !before.has(o.seq))
+    const moves = cells.map((o) => {
+      const from = before.get(o.seq)!
+      const to = { x: steps(o.position.x), y: steps(o.position.y) }
+      this.shown.set(o.seq, to)
+      return { o, dx: to.x - from.x, dy: to.y - from.y, to }
+    })
+    for (const o of births)
+      this.shown.set(o.seq, { x: steps(o.position.x), y: steps(o.position.y) })
+
+    const extra = moves.reduce(
+      (n, { o, dx, dy }) =>
+        n + (fighting(o) ? 2 : 0) + (isStep(dx) && isStep(dy) ? 0 : 4),
+      0,
+    )
+    const json = text.encode(JSON.stringify(tail))
+    const { out, view } = buffer(
+      DELTA,
+      this.frames,
+      world.tick,
+      [gone.length, births.length, food.length, eaten.length, feeds.length],
+      gone.length * 2 +
+        moves.length * CELL_BYTES +
+        extra +
+        births.length * BIRTH_BYTES +
+        food.length * FOOD_BYTES +
+        eaten.length * 2 +
+        feeds.length * 4 +
+        json.length,
+    )
+    let at = HEADER_BYTES
+    for (const seq of gone) {
+      view.setUint16(at, seq)
+      at += 2
+    }
+    for (const { o, dx, dy, to } of moves) {
+      const { energy, health } = vitals(o)
+      const near = isStep(dx) && isStep(dy)
+      const target = fighting(o)
+      view.setInt8(at, near ? dx : 0)
+      view.setInt8(at + 1, near ? dy : 0)
+      view.setUint8(at + 2, showsHealth(this.frames) ? health : energy)
+      view.setUint8(
+        at + 3,
+        BEHAVIORS.indexOf(o.behavior) |
+          (target ? HAS_TARGET : 0) |
+          (near ? 0 : HAS_POSITION),
+      )
+      at += CELL_BYTES
+      if (!near) {
+        view.setUint16(at, to.x)
+        view.setUint16(at + 2, to.y)
+        at += 4
+      }
+      if (target) {
+        view.setUint16(at, numberOf(o.targetId))
+        at += 2
+      }
+    }
+    at = this.writeNew(view, at, world, births, food)
+    for (const id of eaten) {
+      view.setUint16(at, numberOf(id))
+      at += 2
+    }
+    for (const { organismId, nutrientId } of feeds) {
+      view.setUint16(at, numberOf(organismId))
+      view.setUint16(at + 2, numberOf(nutrientId))
+      at += 4
+    }
+    out.set(json, at)
+    return out
   }
 
-  /** The complete current state, for clients that join, reconnect or fell behind. */
-  static keyframe(world: WorldState): Uint8Array {
-    return write(KEYFRAME, world, world.organisms, world.nutrients, [], {
-      ...sectionsOf(world),
-      samples: publicSamples(world, 0),
-    })
+  /** The complete state as of the last delta, for clients that join, reconnect or fell behind. */
+  keyframe(world: WorldState): Uint8Array {
+    const bySeq = new Map(world.organisms.map((o) => [o.seq, o]))
+    const cells = [...this.shown.keys()].flatMap((seq) => bySeq.get(seq) ?? [])
+    const food = world.nutrients
+    const json = text.encode(
+      JSON.stringify({
+        ...sectionsOf(world),
+        samples: publicSamples(world, 0),
+      }),
+    )
+    const { out, view } = buffer(
+      KEYFRAME,
+      this.frames,
+      world.tick,
+      [0, cells.length, food.length, 0, 0],
+      cells.length * BIRTH_BYTES + food.length * FOOD_BYTES + json.length,
+    )
+    out.set(json, this.writeNew(view, HEADER_BYTES, world, cells, food))
+    return out
   }
+
+  private writeNew(
+    view: DataView,
+    start: number,
+    world: WorldState,
+    births: readonly Organism[],
+    food: readonly Nutrient[],
+  ) {
+    const species = Object.keys(world.species)
+    let at = start
+    for (const o of births) {
+      const { energy, health } = vitals(o)
+      const { x, y } = this.shown.get(o.seq)!
+      view.setUint16(at, o.seq)
+      view.setUint16(at + 2, x)
+      view.setUint16(at + 4, y)
+      view.setUint8(at + 6, energy)
+      view.setUint8(at + 7, health)
+      view.setUint8(at + 8, species.indexOf(o.speciesId))
+      GENES.forEach((gene, k) => view.setUint8(at + 9 + k, o.genome[gene]))
+      view.setUint8(at + 17, byte(o.generation))
+      view.setUint16(at + 18, numberOf(o.parentId))
+      view.setUint16(at + 20, o.clade)
+      view.setUint16(at + 22, o.bornTick)
+      at += BIRTH_BYTES
+    }
+    for (const n of food) {
+      view.setUint16(at, numberOf(n.id))
+      view.setUint16(at + 2, steps(n.position.x))
+      view.setUint16(at + 4, steps(n.position.y))
+      view.setUint8(at + 6, byte(n.energy / FOOD_STEP))
+      view.setUint8(at + 7, n.corpse ? 1 : 0)
+      at += FOOD_BYTES
+    }
+    return at
+  }
+}
+
+const isStep = (value: number) => value >= -127 && value <= 127
+const fighting = (o: Organism) =>
+  o.targetId !== null && (o.behavior === "hunt" || o.behavior === "defend")
+
+function buffer(
+  kind: number,
+  frame: number,
+  tick: number,
+  counts: readonly number[],
+  body: number,
+) {
+  const out = new Uint8Array(HEADER_BYTES + body)
+  const view = new DataView(out.buffer)
+  view.setUint8(0, kind)
+  view.setUint16(1, frame & 0xffff)
+  view.setUint32(3, tick)
+  counts.forEach((count, i) => view.setUint16(7 + i * 2, count))
+  return { out, view }
 }
 
 function sectionsOf(world: WorldState): Omit<Tail, "events" | "samples"> {
@@ -177,140 +349,108 @@ const publicSamples = (world: WorldState, from: number) =>
     .slice(from)
     .map(({ time, population }) => ({ time, population }))
 
-const byte = (value: number) => Math.min(255, Math.max(0, Math.round(value)))
-const signed = (value: number) =>
-  Math.min(127, Math.max(-127, Math.round(value)))
+/** The receiving half: turns the byte stream back into whole frames. */
+export class FrameDecoder {
+  private readonly cells = new Map<number, Cell>()
+  private tick = -1
 
-function write(
-  kind: number,
-  world: WorldState,
-  births: readonly Organism[],
-  food: readonly Nutrient[],
-  eaten: readonly string[],
-  tail: object,
-) {
-  const json = text.encode(JSON.stringify(tail))
-  const cells = world.organisms
-  const out = new Uint8Array(
-    HEADER_BYTES +
-      cells.length * CELL_BYTES +
-      births.length * BIRTH_BYTES +
-      food.length * FOOD_BYTES +
-      eaten.length * 2 +
-      json.length,
-  )
-  const view = new DataView(out.buffer)
-  const scale = 0xffff / world.arena.width
-  const species = Object.keys(world.species)
-  view.setUint8(0, kind)
-  view.setUint32(1, world.tick)
-  view.setUint16(5, cells.length)
-  view.setUint16(7, births.length)
-  view.setUint16(9, food.length)
-  view.setUint16(11, eaten.length)
-  let at = HEADER_BYTES
-  for (const o of cells) {
-    const { maxEnergy, maxHealth } = phenotype(o.genome)
-    const fights = o.behavior === "hunt" || o.behavior === "defend"
-    view.setUint16(at, o.seq)
-    view.setUint16(at + 2, Math.round(o.position.x * scale))
-    view.setUint16(at + 4, Math.round(o.position.y * scale))
-    view.setInt8(at + 6, signed(o.velocity.x / VELOCITY_STEP))
-    view.setInt8(at + 7, signed(o.velocity.y / VELOCITY_STEP))
-    view.setUint8(at + 8, byte((o.energy / maxEnergy) * 255))
-    // A living cell never reads as dead.
-    view.setUint8(at + 9, Math.max(1, byte((o.health / maxHealth) * 255)))
-    view.setUint8(at + 10, BEHAVIORS.indexOf(o.behavior))
-    view.setUint16(at + 11, fights ? numberOf(o.targetId) : NONE)
-    at += CELL_BYTES
+  /** Throws on a truncated, foreign or unusable buffer; callers ask for a keyframe. */
+  decode(data: ArrayBuffer): Frame {
+    const view = new DataView(data)
+    const kind = view.getUint8(0)
+    const key = kind === KEYFRAME
+    if (!key && (kind !== DELTA || this.tick < 0))
+      throw new RangeError("Not a frame this stream can continue from")
+    const healthTurn = showsHealth(view.getUint16(1))
+    const tick = view.getUint32(3)
+    const count = (index: number) => view.getUint16(7 + index * 2)
+    const perSecond = 30 / Math.max(1, tick - this.tick)
+    let at = HEADER_BYTES
+    if (key) this.cells.clear()
+    for (let i = count(0); i > 0; i--, at += 2)
+      this.cells.delete(view.getUint16(at))
+    if (!key)
+      for (const cell of this.cells.values()) {
+        const state = view.getUint8(at + 3)
+        let x = cell.x + view.getInt8(at) / POSITION_STEPS
+        let y = cell.y + view.getInt8(at + 1) / POSITION_STEPS
+        cell[healthTurn ? "health" : "energy"] = view.getUint8(at + 2) / 255
+        cell.behavior = BEHAVIORS[state & BEHAVIOR_BITS] ?? "explore"
+        at += CELL_BYTES
+        if (state & HAS_POSITION) {
+          x = view.getUint16(at) / POSITION_STEPS
+          y = view.getUint16(at + 2) / POSITION_STEPS
+          at += 4
+        }
+        cell.vx = (x - cell.x) * perSecond
+        cell.vy = (y - cell.y) * perSecond
+        cell.x = x
+        cell.y = y
+        cell.target = NONE
+        if (state & HAS_TARGET) {
+          cell.target = view.getUint16(at)
+          at += 2
+        }
+      }
+    const births: Birth[] = []
+    for (let i = count(1); i > 0; i--, at += BIRTH_BYTES) {
+      const seq = view.getUint16(at)
+      births.push({
+        seq,
+        species: view.getUint8(at + 8),
+        genome: Object.fromEntries(
+          GENES.map((gene, k) => [gene, view.getUint8(at + 9 + k)]),
+        ) as unknown as Genome,
+        generation: view.getUint8(at + 17),
+        parent: view.getUint16(at + 18),
+        clade: view.getUint16(at + 20),
+        bornTick: view.getUint16(at + 22),
+      })
+      this.cells.set(seq, {
+        seq,
+        x: view.getUint16(at + 2) / POSITION_STEPS,
+        y: view.getUint16(at + 4) / POSITION_STEPS,
+        vx: 0,
+        vy: 0,
+        energy: view.getUint8(at + 6) / 255,
+        health: view.getUint8(at + 7) / 255,
+        behavior: "explore",
+        target: NONE,
+      })
+    }
+    const food: Nutrient[] = []
+    for (let i = count(2); i > 0; i--, at += FOOD_BYTES)
+      food.push({
+        id: `n${view.getUint16(at)}`,
+        position: {
+          x: view.getUint16(at + 2) / POSITION_STEPS,
+          y: view.getUint16(at + 4) / POSITION_STEPS,
+        },
+        energy: view.getUint8(at + 6) * FOOD_STEP,
+        ...(view.getUint8(at + 7) === 1 && { corpse: true }),
+      })
+    const eaten: string[] = []
+    for (let i = count(3); i > 0; i--, at += 2)
+      eaten.push(`n${view.getUint16(at)}`)
+    const feeds: Frame["feeds"] = []
+    for (let i = count(4); i > 0; i--, at += 4)
+      feeds.push({
+        organism: view.getUint16(at),
+        nutrient: view.getUint16(at + 2),
+      })
+    const tail = JSON.parse(utf8.decode(new Uint8Array(data, at))) as Tail
+    this.tick = tick
+    return {
+      key,
+      tick,
+      cells: [...this.cells.values()].map((cell) => ({ ...cell })),
+      births,
+      food,
+      eaten,
+      feeds,
+      tail,
+    }
   }
-  for (const o of births) {
-    view.setUint16(at, o.seq)
-    view.setUint8(at + 2, species.indexOf(o.speciesId))
-    GENES.forEach((gene, k) => view.setUint8(at + 3 + k, o.genome[gene]))
-    view.setUint8(at + 11, byte(o.generation))
-    view.setUint16(at + 12, numberOf(o.parentId))
-    view.setUint16(at + 14, o.clade)
-    view.setUint16(at + 16, o.bornTick)
-    at += BIRTH_BYTES
-  }
-  for (const n of food) {
-    view.setUint16(at, numberOf(n.id))
-    view.setUint16(at + 2, Math.round(n.position.x * scale))
-    view.setUint16(at + 4, Math.round(n.position.y * scale))
-    view.setUint8(at + 6, byte(n.energy / FOOD_STEP))
-    view.setUint8(at + 7, n.corpse ? 1 : 0)
-    at += FOOD_BYTES
-  }
-  for (const id of eaten) {
-    view.setUint16(at, numberOf(id))
-    at += 2
-  }
-  out.set(json, at)
-  return out
-}
-
-/** Throws a RangeError or SyntaxError on a truncated or foreign buffer; callers ask for a resync. */
-export function decodeFrame(buffer: ArrayBuffer, arenaWidth: number): Frame {
-  const view = new DataView(buffer)
-  const kind = view.getUint8(0)
-  if (kind !== KEYFRAME && kind !== DELTA) throw new RangeError("Unknown frame")
-  const scale = arenaWidth / 0xffff
-  const counts = [5, 7, 9, 11].map((offset) => view.getUint16(offset))
-  const [cellCount, birthCount, foodCount, eatenCount] = counts as [
-    number,
-    number,
-    number,
-    number,
-  ]
-  const frame: Frame = {
-    key: kind === KEYFRAME,
-    tick: view.getUint32(1),
-    cells: [],
-    births: [],
-    food: [],
-    eaten: [],
-    tail: {},
-  }
-  let at = HEADER_BYTES
-  for (let i = 0; i < cellCount; i++, at += CELL_BYTES)
-    frame.cells.push({
-      seq: view.getUint16(at),
-      x: view.getUint16(at + 2) * scale,
-      y: view.getUint16(at + 4) * scale,
-      vx: view.getInt8(at + 6) * VELOCITY_STEP,
-      vy: view.getInt8(at + 7) * VELOCITY_STEP,
-      energy: view.getUint8(at + 8) / 255,
-      health: view.getUint8(at + 9) / 255,
-      behavior: BEHAVIORS[view.getUint8(at + 10)] ?? "explore",
-      target: view.getUint16(at + 11),
-    })
-  for (let i = 0; i < birthCount; i++, at += BIRTH_BYTES)
-    frame.births.push({
-      seq: view.getUint16(at),
-      species: view.getUint8(at + 2),
-      genome: Object.fromEntries(
-        GENES.map((gene, k) => [gene, view.getUint8(at + 3 + k)]),
-      ) as unknown as Genome,
-      generation: view.getUint8(at + 11),
-      parent: view.getUint16(at + 12),
-      clade: view.getUint16(at + 14),
-      bornTick: view.getUint16(at + 16),
-    })
-  for (let i = 0; i < foodCount; i++, at += FOOD_BYTES)
-    frame.food.push({
-      id: `n${view.getUint16(at)}`,
-      position: {
-        x: view.getUint16(at + 2) * scale,
-        y: view.getUint16(at + 4) * scale,
-      },
-      energy: view.getUint8(at + 6) * FOOD_STEP,
-      ...(view.getUint8(at + 7) === 1 && { corpse: true }),
-    })
-  for (let i = 0; i < eatenCount; i++, at += 2)
-    frame.eaten.push(`n${view.getUint16(at)}`)
-  frame.tail = JSON.parse(utf8.decode(new Uint8Array(buffer, at))) as Tail
-  return frame
 }
 
 export const NO_ID = NONE

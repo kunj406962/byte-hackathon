@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createReplaySession, REPLAY_VERSION } from "../../src/app/replay"
 import { phenotype } from "../../src/core/genetics"
-import { decodeFrame } from "../../src/net/codec"
+import { FrameDecoder } from "../../src/net/codec"
 import type { Intent } from "../../src/net/protocol"
 import { RemoteWorld } from "../../src/net/remote-world"
 import { fakePlayer, makeRoom, run, worldOf } from "./helpers"
@@ -120,8 +120,9 @@ describe("match", () => {
     const { config, viewerId } = a.last("match")!
     const rival = config.colonies.find(({ id }) => id !== viewerId)!
     expect(rival.loadout).toBeUndefined()
+    const decoder = new FrameDecoder()
     for (const buffer of a.frames) {
-      const { tail } = decodeFrame(buffer, 1000)
+      const { tail } = decoder.decode(buffer)
       for (const species of Object.values(tail.species ?? {})) {
         expect(species).not.toHaveProperty("dna")
         expect(species).not.toHaveProperty("loadout")
@@ -205,6 +206,28 @@ describe("match", () => {
     )
   })
 
+  it("asks for a fresh start after a damaged frame, and recovers", () => {
+    const { room, a, clock } = startDuel()
+    const { config, viewerId } = a.last("match")!
+    const remote = new RemoteWorld(config, viewerId)
+    run(room, clock, 12)
+    const [first, second, third] = a.frames as [
+      ArrayBuffer,
+      ArrayBuffer,
+      ArrayBuffer,
+    ]
+    expect(remote.receive(second, 0)).toBe(false)
+    expect(remote.receive(first, 0)).toBe(true)
+    expect(remote.receive(second.slice(0, 60), 1)).toBe(false)
+    expect(remote.receive(third, 2)).toBe(false)
+    a.player.needsKeyframe = true
+    run(room, clock, 3)
+    expect(remote.receive(a.frames.at(-1)!, 3)).toBe(true)
+    expect(remote.view(4).organisms).toHaveLength(
+      worldOf(room).organisms.length,
+    )
+  })
+
   it("records a match that replays to the same end", () => {
     const { room, a, b, clock } = startDuel({ size: 4, fillWithAi: true })
     let n = 0
@@ -257,7 +280,7 @@ describe("match", () => {
     run(room, clock, 3)
     expect(back.last("match")!.viewerId).toBe(colony)
     expect(worldOf(room).species[colony]!.controller).toBe("human")
-    expect(decodeFrame(back.frames[0]!, 1000).key).toBe(true)
+    expect(new FrameDecoder().decode(back.frames[0]!).key).toBe(true)
   })
 
   it("sends a slow client a keyframe instead of a growing backlog", () => {
@@ -269,7 +292,7 @@ describe("match", () => {
     expect(a.frames.length).toBe(before)
     a.socket.bufferedAmount = 0
     run(room, clock, 3)
-    expect(decodeFrame(a.frames.at(-1)!, 1000).key).toBe(true)
+    expect(new FrameDecoder().decode(a.frames.at(-1)!).key).toBe(true)
   })
 })
 

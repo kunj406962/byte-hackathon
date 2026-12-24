@@ -57,3 +57,4 @@ lerna-debug.log*
 graphify-out/
 .playwright-cli/
 dist-server
+dist-e2e

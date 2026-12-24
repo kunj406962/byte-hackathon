@@ -510,17 +510,9 @@ export class Hub {
 
   private matchmake() {
     const now = performance.now()
-    const queue = this.queues.duel
-    for (let i = 0; i < queue.length; i++) {
-      const a = queue[i]!
-      const gap = (b: Ticket) => Math.abs(a.player.rating - b.player.rating)
-      const window = ratingWindow((now - a.since) / 1000)
-      const rival = queue
-        .slice(i + 1)
-        .filter((b) => gap(b) <= window)
-        .sort((b, c) => gap(b) - gap(c))[0]
-      if (rival && this.assemble("duel", [a, rival])) i = -1
-    }
+    // Pairing changes the queue, so look for each pair in the queue as it is then.
+    for (let pair = this.closestDuel(now); pair; pair = this.closestDuel(now))
+      if (!this.assemble("duel", pair)) break
     for (const mode of ["ffa", "teams"] as const) {
       while (this.queues[mode].length >= MATCH_SIZE[mode])
         if (!this.assemble(mode, this.queues[mode].slice(0, MATCH_SIZE[mode])))
@@ -529,6 +521,21 @@ export class Hub {
       if (willing.length > 0) this.assemble(mode, willing)
     }
     for (const mode of QUEUES) this.announceQueue(mode)
+  }
+
+  /** The longest-waiting player with a fair opponent, and the fairest one available. */
+  private closestDuel(now: number): [Ticket, Ticket] | null {
+    const queue = this.queues.duel
+    for (const [i, a] of queue.entries()) {
+      const gap = (b: Ticket) => Math.abs(a.player.rating - b.player.rating)
+      const window = ratingWindow((now - a.since) / 1000)
+      const rival = queue
+        .slice(i + 1)
+        .filter((b) => gap(b) <= window)
+        .sort((b, c) => gap(b) - gap(c))[0]
+      if (rival) return [a, rival]
+    }
+    return null
   }
 
   private assemble(mode: Mode, tickets: Ticket[]): boolean {

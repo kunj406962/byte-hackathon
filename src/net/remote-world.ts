@@ -13,7 +13,7 @@ import type {
 import { FOREVER } from "../core/world"
 import { biomeOf, clampToArena, createMatchWorld } from "../core/world"
 import { ABILITIES, PHEROMONE } from "../gameplay/tuning"
-import { type Birth, decodeFrame, type Frame, NO_ID } from "./codec"
+import { type Birth, type Frame, FrameDecoder, NO_ID } from "./codec"
 import type { Intent, PrivateState } from "./protocol"
 
 const TICKS_PER_MS = 1 / (TUNING.tick * 1000)
@@ -41,6 +41,7 @@ export class RemoteWorld {
   private readonly state: WorldState
   private readonly viewerId: SpeciesId | null
   private readonly cells = new Map<number, Tracked>()
+  private decoder = new FrameDecoder()
   private queue: Frame[] = []
   private ready = false
   private playTick = 0
@@ -62,8 +63,10 @@ export class RemoteWorld {
   receive(buffer: ArrayBuffer, now: number): boolean {
     let frame: Frame
     try {
-      frame = decodeFrame(buffer, this.state.arena.width)
+      frame = this.decoder.decode(buffer)
     } catch {
+      // Half-read state is useless: refuse deltas until a keyframe arrives.
+      this.decoder = new FrameDecoder()
       return false
     }
     if (frame.key) this.queue = []
@@ -269,7 +272,20 @@ export class RemoteWorld {
     if (tail.samples)
       for (const sample of tail.samples)
         state.history.push({ ...sample, dna: {} })
-    state.events = tail.events ?? []
+    state.events = [
+      ...(tail.events ?? []),
+      ...frame.feeds.flatMap(({ organism, nutrient }) => {
+        const eater = cells.get(organism)?.organism
+        return eater
+          ? {
+              type: "feed" as const,
+              organismId: eater.id,
+              speciesId: eater.speciesId,
+              nutrientId: `n${nutrient}`,
+            }
+          : []
+      }),
+    ]
   }
 
   /** The current is a pure function of place and time, so food drift is computed, not sent. */
