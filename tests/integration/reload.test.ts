@@ -1,3 +1,5 @@
+import "../ui/jsdom"
+
 import { afterEach, expect, it } from "vitest"
 
 import { createApp } from "@/ui/app"
