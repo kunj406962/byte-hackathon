@@ -1,8 +1,8 @@
-# SWARM Lite
+# SWARM: Ascension
 
-SWARM is a client-side evolutionary strategy game for the browser. Set a starting genome, steer a colony with pheromones and spend DNA to influence the next generation. One human and two autonomous rivals compete to survive a three-minute match.
+An evolutionary strategy game for the browser. Design a microbe, release it into a living dish and steer a colony whose offspring keep mutating while you fight for food and territory. Play alone against AI, or online with 2 to 8 colonies: rated duels, free for all, teams, private rooms and spectating.
 
-The current foundation runs a deterministic Canvas preview of three 25-organism colonies, with live counts, a timer, results and reset. The preview has a fixed population. Movement, feeding, combat, reproduction, hostile AI, the genome editor and tactical controls are the team’s next slices.
+Every cell is simulated. Nobody commands them directly: you place pheromone signals, choose a stance and spend DNA on abilities, and selection does the rest. [How it plays](docs/GAME_DESIGN.md)
 
 ## Run locally
 
@@ -10,19 +10,24 @@ Use Node.js 26 and pnpm 12.15.0. If pnpm is unavailable, replace `pnpm` with `np
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev
+pnpm dev:server   # match server on :8787; leave it out to play solo only
+pnpm dev          # the game on :5173
 ```
 
-| Command                         | Purpose                            |
-| ------------------------------- | ---------------------------------- |
-| `pnpm typecheck`                | Check TypeScript contracts         |
-| `pnpm lint`                     | Check ESLint rules                 |
-| `pnpm test` / `pnpm test:watch` | Run Vitest once or in watch mode   |
-| `pnpm build`                    | Build the static site into `dist/` |
-| `pnpm preview`                  | Serve the production build locally |
-| `pnpm format`                   | Format repository source and docs  |
+| Command             | Purpose                                                |
+| ------------------- | ------------------------------------------------------ |
+| `pnpm typecheck`    | Check TypeScript contracts                             |
+| `pnpm lint`         | Check ESLint rules                                     |
+| `pnpm test`         | Simulation, gameplay, server and interface tests       |
+| `pnpm test:e2e`     | Real browsers playing each other through a real server |
+| `pnpm test:db`      | Result storage on a throwaway local Postgres           |
+| `pnpm load`         | Load test against a running match server               |
+| `pnpm build`        | Build the browser client into `dist/`                  |
+| `pnpm build:server` | Build the match server into `dist-server/`             |
 
-TypeScript and Vite build the site. Inglorious Engine runs the loop over its Store, Renderer 2D draws the arena, and Inglorious Web templates render the HUD from the same state. Deploy `dist/` to a static host. [Official Forge project and docs](https://github.com/IngloriousCoderz/inglorious-forge)
+The browser tests need Chromium once: `pnpm exec playwright-core install --only-shell chromium`.
+
+One deterministic simulation runs in three places: in the browser for solo matches, on the match server for online ones, and in replays. It is built on Inglorious Engine; Renderer 2D draws the dish and Inglorious Web templates render the interface. [Architecture](docs/ARCHITECTURE.md) · [Deploying and operating](docs/OPERATIONS.md) · [Official Forge project and docs](https://github.com/IngloriousCoderz/inglorious-forge)
 
 Install the current official skills for Codex from the source recommended by the Forge maintainers. Change `--agent codex` to match your coding agent. [Official skills migration notice](https://github.com/IngloriousCoderz/forge-skills)
 

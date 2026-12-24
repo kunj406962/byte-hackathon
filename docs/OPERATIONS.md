@@ -37,14 +37,36 @@ Logs are one JSON object per line, without names, tokens or addresses.
 
 ```bash
 pnpm test        # everything that needs no services
+pnpm test:e2e    # real browsers against a real server, under production's security headers
 pnpm test:db     # store tests on a throwaway local Postgres
 pnpm load [ws-url] [rooms] [humans] [colonies] [seconds]
 ```
 
+## Staging
+
+Staging is the same two deployables with their own names, so nothing in production changes.
+
+1. Create a second match server from the release branch with its own `SESSION_SECRET`, no `DATABASE_URL`, and `ALLOWED_ORIGINS` set to the staging site's exact address.
+2. Deploy a Vercel preview of the same commit with `VITE_SERVER_URL=wss://<staging server>/ws`. Branch deployments are switched off in `vercel.json`, so this is a deliberate step.
+3. Check that `/healthz` reports the intended commit and that `/readyz` is 200.
+4. Play it with real browsers. This is the acceptance test, and it must pass before production:
+
+   ```bash
+   E2E_URL=https://<staging site> E2E_STATS=https://<staging server>/stats node tests/e2e/multiplayer.mjs
+   ```
+
+5. Measure the host rather than trusting numbers from another machine, then set `MAX_ROOMS` to the largest count with no skipped ticks:
+
+   ```bash
+   pnpm load wss://<staging server>/ws 4 2 8 60
+   ```
+
 ## Releasing
 
-1. Merge to `main`. Vercel builds the browser client; the host rebuilds the server.
-2. If `PROTOCOL_VERSION` changed, deploy the server first. Old tabs are asked to reload.
-3. Compare the commit in `/healthz` with `main`.
+1. Staging has passed on this exact commit. Tag it.
+2. Deploy the match server first and wait for `/readyz`. The live site does not use it yet, so this is invisible.
+3. Set `VITE_SERVER_URL` for production in Vercel, then merge to `main`. Vercel builds the browser client.
+4. Compare the commit in `/healthz` with `main`, and run the acceptance test above against production.
+5. For later releases that change `PROTOCOL_VERSION`, deploy the server first as well: old tabs are asked to reload.
 
-Roll back the browser build by promoting the previous Vercel deployment, and the server by redeploying the previous commit. Migrations only add, so an older server keeps working.
+**Rolling back.** Promote the previous Vercel deployment; it takes seconds and needs no build. The build before Ascension is tag `v0.1.0-hackathon`, runs without any server, and keeps working whatever happens to the match server. Roll the server back by redeploying the previous commit. Migrations only add, so an older server keeps working.
