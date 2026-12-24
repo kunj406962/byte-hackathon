@@ -4,7 +4,7 @@ import { createServer, type ServerResponse } from "node:http"
 import { PROTOCOL_VERSION } from "../src/net/protocol"
 import { Hub } from "./hub"
 import { log } from "./log"
-import { MemoryStore } from "./store"
+import { MemoryStore, PostgresStore } from "./store"
 
 const { env } = process
 const production = env.NODE_ENV === "production"
@@ -18,7 +18,9 @@ if (production && !(env.SESSION_SECRET && list?.length)) {
   process.exit(1)
 }
 
-const store = new MemoryStore()
+const store = env.DATABASE_URL
+  ? new PostgresStore(env.DATABASE_URL)
+  : new MemoryStore()
 const hub = new Hub({
   store,
   secret: env.SESSION_SECRET ?? randomBytes(32).toString("hex"),
@@ -83,6 +85,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
     stopping = true
     log("info", "server.stop", { signal, ...hub.stats() })
     await hub.stop(Number(env.SHUTDOWN_GRACE_MS ?? 25_000))
+    await store.close().catch(() => {})
     server.close(() => process.exit(0))
     setTimeout(() => process.exit(0), 2000).unref()
   })

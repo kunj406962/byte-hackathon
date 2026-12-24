@@ -2,6 +2,7 @@
 // `parseClientMessage` is the server's trust boundary: it rebuilds each message from known fields,
 // so nothing unexpected gets further.
 import type {
+  Leader,
   MatchMode,
   QueueView,
   RoomSettings,
@@ -54,6 +55,7 @@ export type ClientMessage =
   | { t: "hello"; v: number; name: string; token?: string }
   | { t: "ping"; at: number }
   | { t: "rooms" }
+  | { t: "leaderboard" }
   | { t: "create"; settings: RoomSettings }
   | { t: "join"; code: string; spectate: boolean }
   | { t: "leave" }
@@ -85,10 +87,13 @@ export type ServerMessage =
       playerId: string
       token: string
       name: string
-      rating: number | null
+      rating: number
+      /** Whether ratings outlive a server restart. */
+      durable: boolean
     }
   | { t: "pong"; at: number }
   | { t: "rooms"; rooms: RoomSummary[] }
+  | { t: "leaderboard"; leaders: Leader[] }
   | { t: "room"; room: RoomView | null }
   | { t: "queue"; queue: QueueView | null }
   | { t: "match"; config: MatchConfig; viewerId: SpeciesId | null }
@@ -249,6 +254,7 @@ export function parseClientMessage(text: string): ClientMessage | null {
     case "ping":
       return typeof v.at === "number" ? { t: "ping", at: v.at } : null
     case "rooms":
+    case "leaderboard":
     case "leave":
     case "unqueue":
     case "acceptAi":

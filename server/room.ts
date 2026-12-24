@@ -556,6 +556,7 @@ export class Room {
       ticks: world.tick,
       players: players.map((player) => ({
         playerId: player.id,
+        name: player.name,
         speciesId: match.colonies.get(player)!,
         outcome: outcomeOf(player),
         ratingChange: change(player),

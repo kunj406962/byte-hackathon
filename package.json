@@ -19,7 +19,8 @@
     "build:server": "vite build --config scripts/node.config.ts --ssr server/index.ts --outDir dist-server --logLevel error",
     "start:server": "node dist-server/index.js",
     "dev:server": "pnpm build:server && pnpm start:server",
-    "load": "vite build --config scripts/node.config.ts --ssr scripts/load/load.ts --outDir node_modules/.load --logLevel error && node node_modules/.load/load.js"
+    "load": "vite build --config scripts/node.config.ts --ssr scripts/load/load.ts --outDir node_modules/.load --logLevel error && node node_modules/.load/load.js",
+    "test:db": "scripts/test-db.sh"
   },
   "dependencies": {
     "@inglorious/engine": "^24.12.0",
@@ -28,11 +29,13 @@
     "@inglorious/utils": "^5.10.0",
     "@inglorious/web": "^6.33.0",
     "lit-html": "^3.3.3",
+    "pg": "^8.23.1",
     "ws": "^8.23.4"
   },
   "devDependencies": {
     "@inglorious/eslint-config": "^1.2.2",
     "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.74.0",

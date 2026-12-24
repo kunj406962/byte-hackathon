@@ -119,6 +119,14 @@ export interface QueueView {
   aiOfferIn: number | null
 }
 
+export interface Leader {
+  name: string
+  rating: number
+  wins: number
+  losses: number
+  draws: number
+}
+
 export interface NetState {
   status: "offline" | "connecting" | "online" | "reconnecting" | "incompatible"
   me: { playerId: string; name: string; rating: number | null } | null
@@ -126,6 +134,10 @@ export interface NetState {
   room: RoomView | null
   queue: QueueView | null
   rooms: readonly RoomSummary[]
+  /** Best rated duellists, best first; null until asked for. */
+  leaders: readonly Leader[] | null
+  /** False when ratings last only until the server restarts. */
+  ratingsKept: boolean
   /** Latest problem in words a player can act on. */
   notice: string | null
 }
@@ -144,6 +156,7 @@ export interface NetClient {
   connect(name: string): void
   disconnect(): void
   refreshRooms(): void
+  refreshLeaders(): void
   createRoom(settings: RoomSettings): void
   joinRoom(code: string, spectate?: boolean): void
   leaveRoom(): void

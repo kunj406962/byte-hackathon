@@ -34,6 +34,8 @@ export function createNetClient(url: string): NetClient {
     room: null,
     queue: null,
     rooms: [],
+    leaders: null,
+    ratingsKept: false,
     notice: null,
   }
   let session: OnlineSession | null = null
@@ -149,6 +151,7 @@ export function createNetClient(url: string): NetClient {
             name: message.name,
             rating: message.rating,
           },
+          ratingsKept: message.durable,
           notice: null,
         })
         send({ t: "ping", at: performance.now() })
@@ -158,6 +161,9 @@ export function createNetClient(url: string): NetClient {
         return
       case "rooms":
         update({ rooms: message.rooms })
+        return
+      case "leaderboard":
+        update({ leaders: message.leaders })
         return
       case "queue":
         update({ queue: message.queue })
@@ -278,6 +284,7 @@ export function createNetClient(url: string): NetClient {
       })
     },
     refreshRooms: () => send({ t: "rooms" }),
+    refreshLeaders: () => send({ t: "leaderboard" }),
     createRoom: (settings) => send({ t: "create", settings }),
     joinRoom: (code, spectate = false) =>
       send({ t: "join", code: code.trim().toUpperCase(), spectate }),

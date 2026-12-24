@@ -55,6 +55,7 @@ const AI_OFFER_MS = 15_000
 const MATCH_SIZE: Record<Mode, number> = { duel: 2, ffa: 4, teams: 4 }
 const ROOM_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const LISTED_ROOMS = 50
+const LEADERS = 25
 
 interface Connection {
   socket: WebSocket
@@ -223,7 +224,7 @@ export class Hub {
     const name = message.name || `Culture ${randomInt(100, 1000)}`
     let rating: number
     try {
-      ;({ rating } = await this.options.store.player(id, name))
+      rating = await this.options.store.rating(id)
     } catch (error) {
       log("error", "player.load-failed", { error: String(error) })
       socket.close(1011, "Try again")
@@ -252,6 +253,7 @@ export class Hub {
       token,
       name,
       rating: player.rating,
+      durable: this.options.store.durable,
     })
     // Always answered, so a returning client knows whether its room survived.
     if (player.room) player.room.returned(player)
@@ -355,6 +357,13 @@ export class Hub {
     switch (message.t) {
       case "rooms":
         player.send({ t: "rooms", rooms: this.publicRooms() })
+        return
+      case "leaderboard":
+        this.options.store.leaderboard(LEADERS).then(
+          (leaders) => player.send({ t: "leaderboard", leaders }),
+          (error: unknown) =>
+            log("error", "leaderboard.failed", { error: String(error) }),
+        )
         return
       case "start":
         if (this.draining) this.refuseNew(player)

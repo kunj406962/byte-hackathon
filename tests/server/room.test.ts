@@ -276,8 +276,6 @@ describe("match", () => {
 describe("ranked duels", () => {
   it("saves the result once and moves ratings by equal amounts", async () => {
     const { store } = makeRoom()
-    await store.player("ann", "ann")
-    await store.player("ben", "ben")
     const save = vi.spyOn(store, "saveMatch")
     const { room, a, b } = startDuel({}, { ranked: true, matched: true, store })
     room.leave(a.player)
@@ -287,8 +285,11 @@ describe("ranked duels", () => {
     room.leave(b.player)
     expect(save).toHaveBeenCalledTimes(1)
     await store.saveMatch(save.mock.calls[0]![0])
-    expect((await store.player("ben", "ben")).rating).toBe(1016)
-    expect((await store.player("ann", "ann")).rating).toBe(984)
+    expect(await store.rating("ben")).toBe(1016)
+    expect(await store.rating("ann")).toBe(984)
+    expect(await store.leaderboard(1)).toEqual([
+      { name: "ben", rating: 1016, wins: 1, losses: 0, draws: 0 },
+    ])
   })
 
   it("cannot be watched live or rematched for more points", () => {
