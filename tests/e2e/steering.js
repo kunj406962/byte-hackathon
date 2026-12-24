@@ -5,6 +5,7 @@ async (page) => {
   const goal = { x: 430 / 800, y: 1 - 165 / 600 }
   async function sample(button) {
     await page.reload()
+    await page.getByRole("button", { name: "Enter the ecosystem" }).click()
     const start = page.getByRole("button", { name: /^start (preview|match)$/i })
     await start.waitFor({ timeout: 5000 })
     await start.focus()

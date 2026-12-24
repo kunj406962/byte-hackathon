@@ -119,6 +119,9 @@ export function createHud(
 ) {
   // Editor text is kept as typed, so invalid input stays visible instead of turning into NaN.
   let drafts = draftsOf(BASE_GENOME)
+  // The landing page shows once per visit; "Enter the ecosystem" opens the genome editor.
+  let landing = true
+  let showControls = false
   let paused = false
   let targeting = false
   let lastWorld: WorldSnapshot | null = null
@@ -240,7 +243,7 @@ export function createHud(
                 </div>`
           }
         </header>
-        ${isSetup ? renderMenu() : nothing}
+        ${isSetup ? (landing ? renderLanding() : renderMenu()) : nothing}
         ${match.phase === "running" ? renderPlay(world) : nothing}
         ${
           paused && match.phase === "running"
@@ -262,6 +265,86 @@ export function createHud(
       root,
     )
   }
+
+  const enter = () => {
+    landing = false
+    rerender()
+  }
+  const toggleControls = () => {
+    showControls = !showControls
+    rerender()
+  }
+
+  const renderLanding = () => html`
+    <section class="landing" aria-label="SWARM">
+      <div class="landing-life" aria-hidden="true">
+        ${CELLS.map(
+          ([x, y, size, hue, delay]) =>
+            html`<span
+              class="cell cell-${hue}"
+              style="left:${x}%;top:${y}%;--size:${size}px;--delay:${delay}s"
+            ></span>`,
+        )}
+      </div>
+      <nav class="landing-nav">
+        <span class="brand">SWARM</span>
+        <span class="nav-meta">Three-minute matches · Single player</span>
+      </nav>
+      <div class="landing-hero">
+        <p class="eyebrow">Real-time evolutionary strategy</p>
+        <h1 class="landing-title">SWARM</h1>
+        <p class="landing-tagline">Outlive. Adapt. Evolve.</p>
+        <p class="landing-copy">
+          Command an evolving species in a microscopic battle for survival.
+          Shape your genetics, manipulate the ecosystem, and out-evolve your
+          rivals.
+        </p>
+        <div class="landing-ctas">
+          <button type="button" class="cta" @click=${enter}>
+            Enter the ecosystem
+          </button>
+          <button
+            type="button"
+            class="cta-ghost"
+            aria-expanded=${showControls ? "true" : "false"}
+            @click=${toggleControls}
+          >
+            How to play
+          </button>
+        </div>
+        ${
+          showControls
+            ? html`<ul class="landing-controls">
+                <li><kbd>Left click</kbd> attract your colony</li>
+                <li><kbd>Right click</kbd> repel it</li>
+                <li>
+                  <kbd>Q</kbd> Bloodlust · <kbd>R</kbd> Evolve ·
+                  <kbd>E</kbd> Mitosis · <kbd>T</kbd> Toxic Bloom
+                </li>
+                <li>
+                  Feed to earn DNA. Most cells at 3:00, or the last colony
+                  alive, wins.
+                </li>
+              </ul>`
+            : nothing
+        }
+        <ul class="landing-features">
+          <li><span class="dot dot-player"></span>Autonomous organisms</li>
+          <li><span class="dot dot-coral"></span>Real-time evolution</li>
+          <li><span class="dot dot-violet"></span>Three competing species</li>
+        </ul>
+      </div>
+      <footer class="landing-foot">
+        <a
+          href="https://github.com/kunj406962/byte-hackathon"
+          target="_blank"
+          rel="noreferrer"
+          >Source on GitHub</a
+        >
+        <span>Built with Inglorious Forge</span>
+      </footer>
+    </section>
+  `
 
   const renderMenu = () => {
     const current = genome()
@@ -615,6 +698,22 @@ export function createHud(
         : [],
   })
 }
+
+// Decorative background microbes: [left %, top %, size px, colour, animation delay s].
+const CELLS: [number, number, number, string, number][] = [
+  [8, 18, 46, "player", 0],
+  [16, 72, 28, "player", -3],
+  [26, 40, 18, "violet", -6],
+  [72, 14, 34, "coral", -2],
+  [86, 62, 52, "violet", -5],
+  [64, 80, 24, "coral", -8],
+  [92, 30, 20, "player", -4],
+  [40, 88, 30, "violet", -1],
+  [54, 10, 16, "player", -7],
+  [4, 50, 22, "coral", -9],
+  [78, 44, 14, "player", -2.5],
+  [34, 12, 26, "coral", -4.5],
+]
 
 function draftsOf(genome: Readonly<Genome>): Record<Gene, string> {
   return Object.fromEntries(

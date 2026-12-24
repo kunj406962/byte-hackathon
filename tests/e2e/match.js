@@ -14,6 +14,7 @@ async (page) => {
   const url = new URL(page.url())
   await page.clock.install()
   await page.reload()
+  await page.getByRole("button", { name: "Enter the ecosystem" }).click()
   const start = page.getByRole("button", { name: /^Start (preview|match)$/i })
   const reset = page.getByRole("button", { name: /^Reset (preview|match)$/i })
   const timer = page.getByRole("timer")

@@ -59,7 +59,8 @@ it("shows actual Forge populations and resets the same match through the HUD", (
     systems: [{ update: (entities) => renderHud(readWorld(entities)) }],
   })
   const world = () => readWorld(engine.getState())
-  const control = () => hud.querySelector("button")!
+  const click = (selector: string) =>
+    hud.querySelector<HTMLButtonElement>(selector)!.click()
   const elapsed = () => hud.querySelector("[role=timer]")?.textContent?.trim()
   const population = () =>
     [...hud.querySelectorAll(".populations strong")].map((node) =>
@@ -69,13 +70,14 @@ it("shows actual Forge populations and resets the same match through the HUD", (
   engine.update(0)
   expect(population()).toEqual(Array(3).fill(STARTING_POPULATION))
   expect(elapsed()).toBe("3:00")
-  control().click()
+  click(".cta")
+  click('button[type="submit"]')
   for (let frame = 0; frame < 31; frame++) engine.update(1 / 30)
   expect(world().match.phase).toBe("running")
   expect(world().species.player.genome).toEqual(BASE_GENOME)
   expect(elapsed()).toBe("2:59")
 
-  control().click()
+  click(".topbar-actions button")
   engine.update(0)
   expect(world().match.phase).toBe("setup")
   expect(elapsed()).toBe("3:00")

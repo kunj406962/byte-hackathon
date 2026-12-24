@@ -6,6 +6,7 @@ async (page) => {
   page.on("pageerror", error => errors.push(error.message))
   await page.clock.install()
   await page.reload()
+  await page.getByRole("button", { name: "Enter the ecosystem" }).click()
   const start = page.getByRole("button", { name: /^start (preview|match)$/i })
   await start.waitFor()
 

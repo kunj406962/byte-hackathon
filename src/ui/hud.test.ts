@@ -16,7 +16,9 @@ describe("genome setup", () => {
     )
     const field = (gene: string) =>
       root.querySelector<HTMLInputElement>(`input[name="${gene}"]`)!
-    const button = () => root.querySelector<HTMLButtonElement>("button")!
+    const button = () =>
+      root.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    const enter = () => root.querySelector<HTMLButtonElement>(".cta")!.click()
     const edit = (gene: string, value: string) => {
       const input = field(gene)
       input.value = value
@@ -24,6 +26,7 @@ describe("genome setup", () => {
     }
 
     renderHud(world())
+    enter()
     expect(field("aggression").value).toBe("25")
     expect(button().disabled).toBe(false)
 
@@ -58,7 +61,7 @@ describe("genome setup", () => {
     renderHud(world())
     expect(root.querySelector("form")).toBeNull()
 
-    button().click()
+    root.querySelector<HTMLButtonElement>(".topbar-actions button")!.click()
     engine.update(1)
     renderHud(world())
     expect(world().match.phase).toBe("setup")
