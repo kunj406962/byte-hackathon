@@ -47,12 +47,12 @@ if (!url) {
       "server.start",
     ),
     start(
-      "node_modules/.bin/vite",
-      "preview --outDir dist-e2e --host 127.0.0.1 --port 4390 --strictPort".split(
+      process.execPath,
+      "node_modules/vite/bin/vite.js preview --outDir dist-e2e --host 127.0.0.1 --port 4390 --strictPort".split(
         " ",
       ),
       { NO_COLOR: "1" },
-      "4390",
+      "Local:",
     ),
   ])
 }
@@ -77,7 +77,11 @@ async function visit(name, path = "", options = {}) {
     if (message.type() === "error" && !page.offline)
       problems.push(`${name}: ${message.text()}`)
   })
-  await page.goto(`${url}/${path}`)
+  const response = await page.goto(`${url}/${path}`)
+  check(
+    response.headers()["content-security-policy"],
+    "The page is served without its security headers",
+  )
   return page
 }
 
