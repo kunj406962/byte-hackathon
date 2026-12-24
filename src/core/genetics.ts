@@ -142,6 +142,8 @@ export interface Traits {
   childHealthShare: number
   /** Sight radius in pixels, before the biome's visibility. */
   range: number
+  /** How strongly a cell avoids meals that others are already heading for. */
+  insight: number
   /** Share of toxin, hazard and climate harm ignored; negative means extra harm. */
   resist: number
   /** Extra resist gained by the time a cell is fully acclimatised. */
@@ -150,6 +152,10 @@ export interface Traits {
   share: number
   /** Damage bonus with a full pack around. */
   pack: number
+  /** Share of upkeep saved with a full pack around. */
+  huddle: number
+  /** Share of upkeep saved once fully acclimatised. */
+  settle: number
   cohesion: number
   mutationRate: number
   decoyImmune: boolean
@@ -300,16 +306,22 @@ function express(genome: Readonly<Genome>): Traits {
         genes.perception.upkeep * p +
         genes.adaptability.upkeep * d),
     movePerPixel:
-      energy.movePerPixel * (1 + m) * costs * (1 + genes.cooperation.move * c),
+      energy.movePerPixel *
+      (1 + energy.moveMobility * m) *
+      costs *
+      (1 + genes.cooperation.move * c),
     reproThreshold: reproduction.threshold - reproduction.thresholdGene * r,
     reproCooldown: reproduction.cooldown - reproduction.cooldownGene * r,
     // Prolific species split early, so their offspring are born frail.
     childHealthShare: 1 - reproduction.frailty * r,
     range: TUNING.perception * (1 + genes.perception.range * p),
+    insight: Math.max(0, genes.perception.insight * p),
     resist: genes.resilience.resist * s,
     acclimate: Math.max(0, genes.adaptability.acclimate * d),
     share: Math.max(0, genes.cooperation.share * c),
     pack: Math.max(0, genes.cooperation.pack * c),
+    huddle: Math.max(0, genes.cooperation.huddle * c),
+    settle: Math.max(0, genes.adaptability.settle * d),
     cohesion: Math.max(0, 1 + genes.cooperation.cohesion * c),
     mutationRate: Math.max(0.4, 1 + genes.adaptability.mutation * d),
     decoyImmune: genome.perception / 100 >= genes.perception.decoyImmune,

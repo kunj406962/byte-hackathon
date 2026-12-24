@@ -25,6 +25,7 @@ import type {
   WorldState,
 } from "../../src/core/types"
 import { countPopulation, createMatchWorld } from "../../src/core/world"
+import { mulberry32 } from "../../src/gameplay/rng"
 import { PERSONALITY_PROFILES } from "../../src/gameplay/tuning"
 
 export interface ColonyOutcome {
@@ -122,20 +123,24 @@ function observe(world: WorldState, byId: Record<string, ColonyOutcome>) {
 
 type Entrant = Pick<ColonySetup, "name" | "genome"> & Partial<ColonySetup>
 
-/** Seats rotate with the seed, so a map or turn-order quirk cannot favour an entrant. */
+/** Seats are shuffled by the seed, so neither a place nor a neighbour can favour an entrant. */
 export function lineup(
   seed: number,
   biome: BiomeId,
   entrants: readonly Entrant[],
   durationSeconds = 180,
 ): MatchConfig {
+  const random = mulberry32(seed)
+  const seats = entrants
+    .map((entrant) => ({ entrant, order: random() }))
+    .sort((a, b) => a.order - b.order)
   return {
     seed,
     biome,
     durationSeconds,
-    colonies: entrants.map((_, slot) => ({
+    colonies: seats.map(({ entrant }, slot) => ({
       controller: "human",
-      ...entrants[(slot + seed) % entrants.length]!,
+      ...entrant,
       id: `c${slot}`,
       team: slot,
       color: slot,
