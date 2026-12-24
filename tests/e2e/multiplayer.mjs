@@ -201,6 +201,34 @@ const scenarios = {
       ),
     )
     await shot(host, "results")
+
+    // The spectator keeps the replay; run again here, it must end exactly as the server's match did.
+    const alive = (page, rows) => page.locator(rows).allInnerTexts()
+    const final = await alive(
+      watcher,
+      ".results .table tbody tr td:nth-of-type(1)",
+    )
+    await button(watcher, "Save replay").click()
+    await button(watcher, "Replay saved").waitFor()
+    await button(watcher, "Leave room").click()
+    await watcher.goto(`${url}/#/replays`)
+    await watcher.getByRole("link", { name: /Watch/ }).first().click()
+    const timeline = watcher.getByRole("slider", {
+      name: /timeline|position|time/i,
+    })
+    await timeline.press("End")
+    await until(
+      async () =>
+        String((await alive(watcher, ".standings strong")).sort()) ===
+        String(final.sort()),
+      `The replay does not end at ${final}`,
+    )
+    await shot(watcher, "replay")
+    check(
+      (await watcher.getByText("recorded under different rules").count()) === 0,
+      "The replay does not match the server",
+    )
+
     await button(host, "Back to the lobby").click()
     await host.getByRole("heading", { name: /^Room/ }).waitFor()
     await button(guest, "Back to the lobby").click()

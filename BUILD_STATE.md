@@ -28,16 +28,37 @@ Context recovery file. Update after every validated increment.
 ## Phases
 
 - [x] 1 Audit and stabilize
-- [ ] 2 Multiplayer
-- [ ] 3 Evolution engine
-- [ ] 4 Gameplay
-- [ ] 5 Biomes
-- [ ] 6 AI
-- [ ] 7 Progression
-- [ ] 8 Replay
-- [ ] 9 Visuals
-- [ ] 10 Sound, accessibility, controls
-- [ ] 11 Performance
-- [ ] 12 Security and infrastructure
-- [ ] 13 Tests
-- [ ] 14 Release
+- [x] 2 Multiplayer: `server/`, `src/net/`; duel, free for all, teams, private rooms, spectators, reconnect, rematch
+- [x] 3 Evolution engine: 8 genes, clades, adaptations, mutation offers
+- [ ] 4 Gameplay: balance tuning in progress on `ascension/balance`
+- [x] 5 Biomes: seven
+- [ ] 6 AI: eight personalities; tuning in progress on `ascension/balance`
+- [x] 7 Progression: levels, achievements, discoveries, looks; stored in the browser
+- [x] 8 Replay: local and online, fingerprint-verified
+- [x] 9 Visuals
+- [x] 10 Sound (synthesized), accessibility, controls
+- [ ] 11 Performance: rerun the load test after balance
+- [x] 12 Security headers, origin allow-list, rate limits; server hosting is the owner's decision
+- [ ] 13 Tests: all suites green before balance; rerun after
+- [ ] 14 Release: plan in `docs/OPERATIONS.md`; nothing pushed or deployed yet
+
+## How it is validated
+
+`pnpm typecheck`, `lint`, `test`, `test:db`, `test:e2e` (seven scenarios in separate real browsers against the built server, under production's security headers), `build`, `build:server`.
+
+## Waiting on the owner
+
+- Where the match server runs, and whether it may cost anything
+- A database for lasting ratings, and sign-in. Until then ratings are per session and labelled so
+
+## Known and open
+
+- Browser and Node maths differ, so the simulation uses `src/core/maths.ts` (lint-enforced). Verified in Chromium and WebKit with `tests/e2e/determinism.mjs`; Firefox did not launch on the development Mac and is unverified. `**` is still used and is not covered by the lint rule.
+- Capacity and bandwidth figures predate the balance work and must be measured again.
+
+## Next
+
+1. Review and merge `ascension/balance` (committed, stopped before its final measurements; its new code may still use `Math.sin` and friends, lint will say).
+2. `ascension/ui` has 11 uncommitted files in `../byte-hackathon-asc-ui`: one-step quick match, tutorial card placement, evidence minimum for lessons. Finish its tests, commit, merge.
+3. Rerun every check above, then `pnpm load` for capacity and bandwidth.
+4. Push `feat/ascension` and tag `v0.1.0-hackathon`, open the pull request, stage it (`docs/OPERATIONS.md`).

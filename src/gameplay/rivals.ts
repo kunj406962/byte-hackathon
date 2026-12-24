@@ -1,4 +1,5 @@
 import { phenotype } from "../core/genetics"
+import { hypot } from "../core/maths"
 import type {
   AbilityId,
   Organism,
@@ -188,7 +189,7 @@ function inside(world: WorldState, at: Point): Point {
   const { radius } = world.arena
   const dx = at.x - radius
   const dy = at.y - radius
-  const scale = Math.min(1, (radius * 0.92) / (Math.hypot(dx, dy) || 1))
+  const scale = Math.min(1, (radius * 0.92) / (hypot(dx, dy) || 1))
   return { x: radius + dx * scale, y: radius + dy * scale }
 }
 

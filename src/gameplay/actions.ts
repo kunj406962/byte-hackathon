@@ -6,6 +6,7 @@ import { createRng } from "@inglorious/utils/math/rng.js"
 import { GENES, STANCES } from "../core/constants"
 import { addHazards } from "../core/environment"
 import type { PlayerAction, SandboxTool } from "../core/events"
+import { cos, sin } from "../core/maths"
 import {
   addEffect,
   placePheromone as placeCorePheromone,
@@ -309,8 +310,8 @@ function convert(world: WorldState, speciesId: SpeciesId, at: Point) {
   for (let k = 0; k < seeds; k++) {
     const angle = (k / seeds) * Math.PI * 2
     placeNutrient(world, {
-      x: at.x + Math.cos(angle) * CONVERSION.radius * 0.55,
-      y: at.y + Math.sin(angle) * CONVERSION.radius * 0.55,
+      x: at.x + cos(angle) * CONVERSION.radius * 0.55,
+      y: at.y + sin(angle) * CONVERSION.radius * 0.55,
     })
   }
 }

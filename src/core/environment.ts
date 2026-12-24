@@ -1,6 +1,7 @@
 import { GRAZER_ID, STALKER_ID } from "./config"
 import { TUNING } from "./constants"
 import type { Rng } from "./genetics"
+import { cos, sin } from "./maths"
 import type { HazardKind, Point, WorldState } from "./types"
 import {
   areaScale,
@@ -39,7 +40,7 @@ export function driftAt(world: WorldState, { x, y }: Point): Point | null {
   const { radius } = world.arena
   if (kind === "tide")
     return {
-      x: strength * Math.sin((world.time / TIDE_SECONDS) * Math.PI * 2),
+      x: strength * sin((world.time / TIDE_SECONDS) * Math.PI * 2),
       y: 0,
     }
   // Slow at the centre and the rim, fastest between: an eddy every colony rides equally.
@@ -136,8 +137,8 @@ function raiseEvent(world: WorldState, rng: Rng) {
   const angle = rng.random() * Math.PI * 2
   const distance = radius * (0.25 + rng.random() * 0.5)
   const spots = mirrored(world, {
-    x: radius + Math.cos(angle) * distance,
-    y: radius + Math.sin(angle) * distance,
+    x: radius + cos(angle) * distance,
+    y: radius + sin(angle) * distance,
   })
   if (pick < events.famine + events.bloom) {
     for (const position of spots)

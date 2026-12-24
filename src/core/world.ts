@@ -13,6 +13,7 @@ import {
   TUNING,
 } from "./constants"
 import { phenotype, type Rng, SPECIES_PRESETS, strain } from "./genetics"
+import { atan2, cos, hypot, sin } from "./maths"
 import type {
   Genome,
   MatchConfig,
@@ -73,7 +74,7 @@ export function spawnPoints(colonies: number): Point[] {
   const { radius } = arenaFor(colonies)
   const ring = Math.min(
     radius * 0.64,
-    Math.max(radius * 0.45, HALF_GAP / Math.sin(Math.PI / colonies)),
+    Math.max(radius * 0.45, HALF_GAP / sin(Math.PI / colonies)),
   )
   return Array.from({ length: colonies }, (_, slot) =>
     polar(radius, FIRST_ANGLE + (slot / colonies) * TAU, ring),
@@ -81,16 +82,16 @@ export function spawnPoints(colonies: number): Point[] {
 }
 
 const polar = (centre: number, angle: number, distance: number): Point => ({
-  x: centre + Math.cos(angle) * distance,
-  y: centre + Math.sin(angle) * distance,
+  x: centre + cos(angle) * distance,
+  y: centre + sin(angle) * distance,
 })
 
 /** The same point as seen from every colony's seat, so nothing generated favours a slot. */
 export function mirrored(world: WorldState, point: Point): Point[] {
   const { radius } = world.arena
   const n = world.config.colonies.length
-  const angle = Math.atan2(point.y - radius, point.x - radius)
-  const distance = Math.hypot(point.x - radius, point.y - radius)
+  const angle = atan2(point.y - radius, point.x - radius)
+  const distance = hypot(point.x - radius, point.y - radius)
   return Array.from({ length: n }, (_, k) =>
     polar(radius, angle + (k / n) * TAU, distance),
   )
@@ -183,8 +184,8 @@ export function createMatchWorld(config: MatchConfig): WorldState {
         world,
         speciesId,
         {
-          x: centre.x + Math.cos(angle) * distance,
-          y: centre.y + Math.sin(angle) * distance,
+          x: centre.x + cos(angle) * distance,
+          y: centre.y + sin(angle) * distance,
         },
         genome,
         0,
@@ -348,7 +349,7 @@ export function spawnWildlife(world: WorldState, id: SpeciesId, rng: Rng) {
   organism.energy = phenotype(genome).maxEnergy * TUNING.energy.startShare
 }
 
-const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
+const distance = (a: Point, b: Point) => hypot(a.x - b.x, a.y - b.y)
 
 export function spawnOrganism(
   world: WorldState,

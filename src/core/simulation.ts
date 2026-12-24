@@ -13,6 +13,7 @@ import {
   type Traits,
 } from "./genetics"
 import { Grid } from "./grid"
+import { atan2, cos, hypot, sin } from "./maths"
 import type {
   Behavior,
   Effect,
@@ -494,11 +495,10 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
 
   let dx: number
   let dy: number
-  const flockLen = Math.hypot(o.flock.x, o.flock.y)
+  const flockLen = hypot(o.flock.x, o.flock.y)
   if (target) {
     const sign = o.behavior === "flee" ? -1 : 1
-    const len =
-      Math.hypot(target.x - o.position.x, target.y - o.position.y) || 1
+    const len = hypot(target.x - o.position.x, target.y - o.position.y) || 1
     dx = (sign * (target.x - o.position.x)) / len
     dy = (sign * (target.y - o.position.y)) / len
     // Retreat toward the swarm so prey regroup into a defensible cluster.
@@ -508,8 +508,8 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
     }
   } else {
     o.heading += rng.randomBinomial() * steer.wanderTurn * dt
-    dx = Math.cos(o.heading)
-    dy = Math.sin(o.heading)
+    dx = cos(o.heading)
+    dy = sin(o.heading)
   }
 
   // Lightweight cohesion and alignment from cached perception.
@@ -518,7 +518,7 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
     dx += (o.flock.x / flockLen) * pull
     dy += (o.flock.y / flockLen) * pull
   }
-  const alignLen = Math.hypot(o.align.x, o.align.y)
+  const alignLen = hypot(o.align.x, o.align.y)
   if (alignLen > 1) {
     dx += (o.align.x / alignLen) * steer.alignment
     dy += (o.align.y / alignLen) * steer.alignment
@@ -559,7 +559,7 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
   // Soft walls: the rim and every obstacle push back before contact.
   const rx = o.position.x - dish
   const ry = o.position.y - dish
-  const rim = Math.hypot(rx, ry)
+  const rim = hypot(rx, ry)
   if (rim > dish - steer.edge) {
     const w = (1 - (dish - rim) / steer.edge) / rim
     dx -= rx * w
@@ -599,11 +599,11 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
         t.colonies[film.speciesId!]?.team === colony.team
           ? TUNING.biofilm.ownSpeed
           : TUNING.biofilm.enemySpeed
-  const len = Math.hypot(dx, dy) || 1
+  const len = hypot(dx, dy) || 1
   const speed = maxSpeed * Math.max(THROTTLE[o.behavior], alarm)
   let dvx = (dx / len) * speed - o.velocity.x
   let dvy = (dy / len) * speed - o.velocity.y
-  const dv = Math.hypot(dvx, dvy)
+  const dv = hypot(dvx, dvy)
   const maxDv = maxSpeed * steer.accel * dt
   if (dv > maxDv) {
     dvx *= maxDv / dv
@@ -611,7 +611,7 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
   }
   o.velocity.x += dvx
   o.velocity.y += dvy
-  if (target) o.heading = Math.atan2(o.velocity.y, o.velocity.x)
+  if (target) o.heading = atan2(o.velocity.y, o.velocity.x)
 
   const before = o.position
   const shove = steer.separation * dt * 10
@@ -619,7 +619,7 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
     x: before.x + o.velocity.x * dt + push[index * 2]! * shove,
     y: before.y + o.velocity.y * dt + push[index * 2 + 1]! * shove,
   }
-  const travelled = Math.hypot(swim.x - before.x, swim.y - before.y)
+  const travelled = hypot(swim.x - before.x, swim.y - before.y)
   const drift = driftAt(world, before)
   if (drift) {
     // Strong swimmers hold their line; weak ones are carried.
@@ -870,8 +870,8 @@ function divide(
     world,
     parent.speciesId,
     {
-      x: parent.position.x + Math.cos(angle) * TUNING.radius * 2,
-      y: parent.position.y + Math.sin(angle) * TUNING.radius * 2,
+      x: parent.position.x + cos(angle) * TUNING.radius * 2,
+      y: parent.position.y + sin(angle) * TUNING.radius * 2,
     },
     genome,
     parent.generation + 1,
