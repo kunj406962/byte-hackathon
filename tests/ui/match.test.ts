@@ -188,6 +188,7 @@ describe("results", () => {
     expect(page.text()).toContain(`${rival} left the match.`)
     expect(page.text()).not.toMatch(/died out|Never led|What decided it/)
     expect(page.text()).toContain("too short to say")
+    expect(page.text()).not.toContain("cells to")
     expect(page.text()).toContain("Session rating +12")
     expect(page.text()).toContain("reset when the match server restarts")
   })

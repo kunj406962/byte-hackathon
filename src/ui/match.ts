@@ -458,8 +458,16 @@ export function createMatch(ui: Ui) {
     live.tutorial?.check(session, world)
     if (id) {
       const { dna } = world.species[id]!
-      if (live.lastDna !== null && dna !== live.lastDna)
-        live.pops.push({ id: popId++, delta: dna - live.lastDna, at: now })
+      const delta = dna - (live.lastDna ?? dna)
+      const last = live.pops.at(-1)
+      // Changes in quick succession add up in one number instead of piling onto each other.
+      if (
+        last &&
+        now - last.at < POP_MS / 2 &&
+        Math.sign(last.delta) === Math.sign(delta)
+      )
+        last.delta += delta
+      else if (delta) live.pops.push({ id: popId++, delta, at: now })
       live.lastDna = dna
       live.pops = live.pops.filter((pop) => now - pop.at < POP_MS)
     }
