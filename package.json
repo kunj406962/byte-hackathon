@@ -18,7 +18,8 @@
     "sim": "vite build --config scripts/node.config.ts --ssr scripts/simulation/probe.ts --outDir node_modules/.sim --logLevel error && node node_modules/.sim/probe.js",
     "build:server": "vite build --config scripts/node.config.ts --ssr server/index.ts --outDir dist-server --logLevel error",
     "start:server": "node dist-server/index.js",
-    "dev:server": "pnpm build:server && pnpm start:server"
+    "dev:server": "pnpm build:server && pnpm start:server",
+    "load": "vite build --config scripts/node.config.ts --ssr scripts/load/load.ts --outDir node_modules/.load --logLevel error && node node_modules/.load/load.js"
   },
   "dependencies": {
     "@inglorious/engine": "^24.12.0",

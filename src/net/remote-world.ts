@@ -289,7 +289,8 @@ export class RemoteWorld {
     const events = this.queue.flatMap((frame) => frame.tail.events ?? [])
     for (const frame of this.queue.splice(0)) this.apply(frame)
     state.events = events
-    this.playTick = Math.max(state.tick, ticks)
+    // Nothing moves after the end.
+    this.ready = false
     state.match = {
       phase: "finished",
       elapsedSeconds: Math.min(

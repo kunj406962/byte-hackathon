@@ -184,9 +184,25 @@ describe("match", () => {
         ),
       ).toBeLessThan(3)
     }
+    expect(client.history.length).toBe(server.history.length)
+  })
+
+  it("leaves every client with the complete final state", () => {
+    const { room, a, clock } = startDuel()
+    const { config, viewerId } = a.last("match")!
+    const remote = new RemoteWorld(config, viewerId)
+    run(room, clock, 60 * 30 + 5)
+    a.frames.forEach((frame, i) => remote.receive(frame, i * 100))
+    const end = a.last("end")!
+    remote.finish(end.result, end.ticks)
+    const client = remote.view(1e6)
+    const server = worldOf(room)
+    expect(client.match).toEqual(server.match)
     expect(client.counters).toEqual(server.counters)
     expect(client.clades).toEqual(server.clades)
-    expect(client.history.length).toBe(server.history.length)
+    expect(client.organisms.map((o) => o.id)).toEqual(
+      server.organisms.map((o) => o.id),
+    )
   })
 
   it("records a match that replays to the same end", () => {

@@ -24,6 +24,9 @@ const HEADER_BYTES = 13
 /** Pixels per second per step of a signed byte. */
 const VELOCITY_STEP = 1.6
 const FOOD_STEP = 0.5
+/** Running totals change constantly but are only read by people: about once a second is enough. */
+const SLOW = new Set(["counters", "clades"])
+const SLOW_FRAMES = 10
 
 const BEHAVIORS: readonly Behavior[] = [
   "explore",
@@ -99,6 +102,7 @@ export class FrameEncoder {
   private readonly food = new Set<string>()
   private readonly sections = new Map<string, string>()
   private samples = 0
+  private frames = 0
   private pending: SimulationEvent[] = []
 
   /** Call after every tick, so frames that skip ticks lose no events. */
@@ -114,7 +118,10 @@ export class FrameEncoder {
     const eaten = [...this.food].filter((id) => !standing.has(id))
 
     const tail: Record<string, unknown> = {}
+    const complete =
+      this.frames++ % SLOW_FRAMES === 0 || world.match.phase === "finished"
     for (const [name, value] of Object.entries(sectionsOf(world))) {
+      if (!complete && SLOW.has(name)) continue
       const json = JSON.stringify(value)
       if (this.sections.get(name) === json) continue
       this.sections.set(name, json)

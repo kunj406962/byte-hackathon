@@ -31,6 +31,8 @@ export interface HubOptions {
   trustProxy: boolean
   maxRooms: number
   maxConnections: number
+  /** Several people can share one address, but not hundreds. */
+  maxPerAddress?: number
 }
 
 type Mode = QueueView["mode"]
@@ -44,7 +46,6 @@ const TICK_MS = TUNING.tick * 1000
 /** Falling further behind than this skips time instead of spiralling. */
 const MAX_CATCH_UP = 5
 const MAX_MESSAGE_BYTES = 8 * 1024
-const CONNECTIONS_PER_ADDRESS = 16
 const HELLO_TIMEOUT_MS = 10_000
 const HEARTBEAT_MS = 10_000
 /** How long a dropped player keeps their identity and seat. */
@@ -143,12 +144,12 @@ export class Hub {
 
   /** Null when the request may become a socket, otherwise the HTTP status to refuse with. */
   refuse(request: IncomingMessage): number | null {
-    const { origins, maxConnections } = this.options
+    const { origins, maxConnections, maxPerAddress = 16 } = this.options
     if (origins && !origins.has(request.headers.origin ?? "")) return 403
     if (this.draining || this.connections.size >= maxConnections) return 503
     const address = this.addressOf(request)
     const same = [...this.connections].filter((c) => c.address === address)
-    return same.length >= CONNECTIONS_PER_ADDRESS ? 429 : null
+    return same.length >= maxPerAddress ? 429 : null
   }
 
   private addressOf(request: IncomingMessage) {

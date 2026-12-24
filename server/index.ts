@@ -26,6 +26,7 @@ const hub = new Hub({
   trustProxy: env.TRUST_PROXY === "1",
   maxRooms: Number(env.MAX_ROOMS ?? 40),
   maxConnections: Number(env.MAX_CONNECTIONS ?? 400),
+  maxPerAddress: Number(env.MAX_PER_ADDRESS ?? 16),
 })
 
 const reply = (response: ServerResponse, status: number, body: unknown) => {
