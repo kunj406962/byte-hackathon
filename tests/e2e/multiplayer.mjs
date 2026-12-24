@@ -1,0 +1,254 @@
+/* global process */
+// Real browsers, real server, no mocks. `pnpm test:e2e` builds both halves first.
+//   E2E_URL=https://… E2E_STATS=https://…/stats node tests/e2e/multiplayer.mjs   checks a deployment
+import { spawn } from "node:child_process"
+import { mkdirSync } from "node:fs"
+
+import { chromium } from "playwright-core"
+
+const SHOTS = process.env.E2E_SHOTS
+const only = process.argv.slice(2)
+const children = []
+let url = process.env.E2E_URL
+let stats = process.env.E2E_STATS
+
+function start(command, args, env, ready) {
+  const child = spawn(command, args, { env: { ...process.env, ...env } })
+  children.push(child)
+  return new Promise((done, fail) => {
+    let output = ""
+    const read = (data) => {
+      output += data
+      if (output.includes(ready)) done()
+    }
+    child.stdout.on("data", read)
+    child.stderr.on("data", read)
+    child.on("exit", () => fail(new Error(`${args[0]} stopped:\n${output}`)))
+  })
+}
+
+if (!url) {
+  url = "http://127.0.0.1:4390"
+  stats = "http://127.0.0.1:8790/stats"
+  await Promise.all([
+    start(
+      process.execPath,
+      ["dist-server/index.js"],
+      {
+        PORT: "8790",
+        HOST: "127.0.0.1",
+        ALLOWED_ORIGINS: url,
+        COUNTDOWN_MS: "1500",
+        MAX_PER_ADDRESS: "64",
+      },
+      "server.start",
+    ),
+    start(
+      "node_modules/.bin/vite",
+      "preview --outDir dist-e2e --host 127.0.0.1 --port 4390 --strictPort".split(
+        " ",
+      ),
+      { NO_COLOR: "1" },
+      "4390",
+    ),
+  ])
+}
+if (SHOTS) mkdirSync(SHOTS, { recursive: true })
+
+const browser = await chromium.launch()
+const problems = []
+
+/** One person: their own browser context, storage and errors. */
+async function person(name, { path = "#/online", viewport } = {}) {
+  const context = await browser.newContext({
+    viewport: viewport ?? { width: 1280, height: 800 },
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(20_000)
+  page.on("pageerror", (error) => problems.push(`${name}: ${error.stack}`))
+  page.on("console", (message) => {
+    // Cutting the network on purpose makes the browser itself complain.
+    if (message.type() === "error" && !page.offline)
+      problems.push(`${name}: ${message.text()}`)
+  })
+  await page.goto(`${url}/${path}`)
+  await page.getByLabel("Name other players see").fill(name)
+  await page.getByRole("button", { name: /Go online|Join room/ }).click()
+  return page
+}
+
+const button = (page, name) => page.getByRole("button", { name })
+const clock = (page) => page.getByRole("timer", { name: "Time left" })
+const playing = (page) => clock(page).waitFor()
+const seconds = async (page) => {
+  const [m, s] = (await clock(page).innerText()).split(":").map(Number)
+  return m * 60 + s
+}
+const heading = (page) => page.getByRole("heading", { level: 1 }).innerText()
+const shot = async (page, name) => {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` })
+}
+function check(value, message) {
+  if (!value) throw new Error(message)
+}
+const until = async (test, message, timeout = 15_000) => {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    if (await test()) return
+    await new Promise((done) => setTimeout(done, 100))
+  }
+  throw new Error(message)
+}
+const leave = async (page) => {
+  await button(page, "Leave match").click()
+  await page.getByRole("dialog").getByRole("button").last().click()
+}
+/** The match clock keeps running down, so the stream is alive. */
+const moving = async (page) => {
+  const before = await seconds(page)
+  await until(async () => (await seconds(page)) < before, "The match froze")
+}
+
+const scenarios = {
+  async "ranked duel"() {
+    const [ann, ben] = await Promise.all([person("Ann"), person("Ben")])
+    await button(ann, /^Duel/).click()
+    await ann.getByText("Nobody else is searching").waitFor()
+    await button(ben, /^Duel/).click()
+    await Promise.all([playing(ann), playing(ben)])
+    const standings = ann.getByRole("region", {
+      name: "Living cells by colony",
+    })
+    check((await standings.innerText()).includes("Ben"), "Ann cannot see Ben")
+    await moving(ann)
+    await shot(ann, "duel")
+    await leave(ben)
+    await ann.locator(".verdict").waitFor()
+    check(/win|won|victor/i.test(await heading(ann)), await heading(ann))
+    check((await ann.locator("main").innerText()).includes("16"), "No rating")
+    await shot(ann, "duel-result")
+    check(
+      (await button(ann, /Rematch/).count()) === 0,
+      "Ranked duels must not offer a rematch",
+    )
+  },
+
+  async "private lobby, spectator, reconnect, rematch"() {
+    const host = await person("Hana")
+    await button(host, "Create private room").click()
+    await host.getByLabel("Colonies").selectOption("2")
+    await host.getByLabel("Length").selectOption("60")
+    const invite = await host.getByLabel("Invite link").inputValue()
+    const path = invite.slice(invite.indexOf("#"))
+    const guest = await person("Gus", { path })
+    await button(guest, "I am ready").click()
+    await shot(host, "lobby")
+    await button(host, "Start match").click()
+    await Promise.all([playing(host), playing(guest)])
+    const watcher = await person("Wen", { path })
+    await playing(watcher)
+    check(
+      (await button(watcher, /Bloodlust|Attract/).count()) === 0,
+      "A spectator was given commands",
+    )
+
+    // Gus's connection dies, then their whole tab reloads: same match, same colony.
+    const colony = () => guest.locator(".standings .mine").first().innerText()
+    const mine = (await colony()).split("\n")[0]
+    guest.offline = true
+    await guest.context().setOffline(true)
+    await guest
+      .getByText(/reconnect/i)
+      .first()
+      .waitFor()
+    await shot(guest, "reconnecting")
+    await guest.context().setOffline(false)
+    await moving(guest)
+    guest.offline = false
+    await guest.reload()
+    await button(guest, /Go online|Join room/).click()
+    await playing(guest)
+    check((await colony()).startsWith(mine), "Gus came back as someone else")
+    await moving(watcher)
+
+    await Promise.all(
+      [host, guest, watcher].map((page) =>
+        page.locator(".verdict").waitFor({ timeout: 90_000 }),
+      ),
+    )
+    await shot(host, "results")
+    await button(host, /Rematch/).click()
+    await host.getByRole("heading", { name: /^Room/ }).waitFor()
+    await button(guest, /Rematch|lobby/i)
+      .first()
+      .click()
+    await button(guest, "I am ready").click()
+    await button(host, "Start match").click()
+    await Promise.all([playing(host), playing(guest)])
+    await moving(host)
+  },
+
+  async "free for all and teams"() {
+    for (const [mode, label] of [
+      ["ffa", /^Free for all/],
+      ["teams", /^Teams/],
+    ]) {
+      const people = await Promise.all(
+        [1, 2, 3, 4].map((n) => person(`${mode}${n}`)),
+      )
+      for (const page of people) await button(page, label).click()
+      await Promise.all(people.map(playing))
+      const seen = await people[0]
+        .getByRole("region", { name: "Living cells by colony" })
+        .innerText()
+      for (const n of [1, 2, 3, 4])
+        check(seen.includes(`${mode}${n}`), `${mode}${n} is missing`)
+      check(/Team/.test(seen) === (mode === "teams"), "Wrong grouping")
+      await shot(people[0], mode)
+      await Promise.all(people.map(leave))
+    }
+  },
+
+  async "alone in the queue: real numbers, then an AI offer"() {
+    const solo = await person("Solo")
+    await button(solo, /^Free for all/).click()
+    await solo.getByText("Nobody else is searching").waitFor()
+    check(
+      (await button(solo, "Start now against AI").count()) === 0,
+      "AI offered too early",
+    )
+    await button(solo, "Start now against AI").click({ timeout: 25_000 })
+    await playing(solo)
+    await moving(solo)
+  },
+}
+
+let failed = 0
+await Promise.all(
+  Object.entries(scenarios)
+    .filter(
+      ([name]) => !only.length || only.some((word) => name.includes(word)),
+    )
+    .map(async ([name, run]) => {
+      const began = Date.now()
+      try {
+        await run()
+        console.error(
+          `PASS ${name} (${Math.round((Date.now() - began) / 1000)} s)`,
+        )
+      } catch (error) {
+        failed++
+        console.error(`FAIL ${name}: ${error.message}`)
+      }
+    }),
+)
+if (stats)
+  console.error("server", JSON.stringify(await (await fetch(stats)).json()))
+if (problems.length)
+  console.error("Browser errors:\n" + [...new Set(problems)].join("\n"))
+await browser.close()
+for (const child of children) {
+  child.removeAllListeners("exit")
+  child.kill()
+}
+process.exitCode = failed || problems.length ? 1 : 0
