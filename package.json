@@ -1,9 +1,9 @@
 {
-  "name": "swarm-lite",
-  "version": "0.1.0",
+  "name": "swarm-ascension",
+  "version": "0.2.0",
   "type": "module",
   "private": true,
-  "description": "A client-side evolutionary strategy game built with Inglorious Forge",
+  "description": "A multiplayer evolutionary strategy game built with Inglorious Forge",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
@@ -14,7 +14,8 @@
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
     "prepare": "husky",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "sim": "vite build --config scripts/node.config.ts --ssr scripts/simulation/probe.ts --outDir node_modules/.sim --logLevel error && node node_modules/.sim/probe.js"
   },
   "dependencies": {
     "@inglorious/engine": "^24.12.0",

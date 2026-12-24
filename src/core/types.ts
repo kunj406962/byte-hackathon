@@ -5,29 +5,79 @@ export interface Point {
   y: number
 }
 
-export type Gene = "aggression" | "mobility" | "metabolism" | "reproduction"
-
 export interface Genome {
   aggression: number
   mobility: number
   metabolism: number
   reproduction: number
+  resilience: number
+  perception: number
+  cooperation: number
+  adaptability: number
 }
+export type Gene = keyof Genome
 
-export type SpeciesId = "player" | "rival-a" | "rival-b"
+/** Unique within a match. Single-player uses `player`, `rival-a` and `rival-b`. */
+export type SpeciesId = string
 export type Population = Record<SpeciesId, number>
 
-export interface Species {
+export type Personality =
+  "predator" | "colonizer" | "survivor" | "hoarder" | "scavenger" | "tactician"
+export type Difficulty = "easy" | "normal" | "hard"
+export type Stance = "balanced" | "forage" | "hunt" | "defend" | "spread"
+export type BiomeId =
+  "basin" | "wastes" | "abyss" | "coral" | "fungal" | "vents" | "deep"
+
+export interface ColonySetup {
   id: SpeciesId
   name: string
   controller: "human" | "ai"
   genome: Genome
+  /** Colonies on the same team never fight and win together. */
+  team: number
+  /** Index into the renderer's palette. */
+  color: number
+  loadout?: AbilityId[]
+  personality?: Personality
+  difficulty?: Difficulty
+}
+
+/** Everything needed to recreate a match, together with the commands sent during it. */
+export interface MatchConfig {
+  seed: number
+  biome: BiomeId
+  durationSeconds: number
+  colonies: ColonySetup[]
+  /** Sandbox matches never end on elimination. */
+  sandbox?: boolean
+}
+
+export interface Species {
+  id: SpeciesId
+  name: string
+  /** `neutral` wildlife is simulated but never scores, acts or wins. */
+  controller: "human" | "ai" | "neutral"
+  genome: Genome
   dna: number
+  team: number
+  color: number
+  loadout: AbilityId[]
+  stance: Stance
+  personality: Personality
+  difficulty: Difficulty
 }
 
 export type Behavior =
-  "explore" | "forage" | "hunt" | "defend" | "flee" | "rally"
-export type DeathCause = "combat" | "starvation" | "toxin"
+  | "explore"
+  | "forage"
+  | "hunt"
+  | "defend"
+  | "flee"
+  | "rally"
+  | "migrate"
+  | "lured"
+  | "dormant"
+export type DeathCause = "combat" | "starvation" | "toxin" | "hazard"
 
 export interface Organism {
   id: string
@@ -36,21 +86,41 @@ export interface Organism {
   position: Point
   velocity: Point
   heading: number
+  /** Never mutated after birth: traits are cached by genome identity. */
   genome: Genome
   energy: number
   health: number
   generation: number
   parentId: string | null
+  /** Subspecies: index into `world.clades`. */
+  clade: number
+  bornTick: number
   attackCooldown: number
   reproduceCooldown: number
   behavior: Behavior
   targetId: string | null
+  /** Hungry kin this cell is feeding (cooperation). */
+  helpId: string | null
+  /** Allies in sight, capped; scales pack tactics. */
+  allies: number
   /** Friend centroid offset and mean friend velocity, refreshed at perception. */
   flock: Point
   align: Point
   kills: number
   killerId: string | null
   lastHarm: DeathCause
+}
+
+/** A branch of the evolutionary tree, founded when an offspring drifts far from its founder. */
+export interface Clade {
+  id: number
+  speciesId: SpeciesId
+  parentId: number | null
+  name: string
+  founder: Genome
+  bornTick: number
+  alive: number
+  peak: number
 }
 
 export interface Nutrient {
@@ -73,33 +143,79 @@ export interface Pheromone {
 }
 
 export type AbilityId =
-  "bloodlust" | "directed-evolution" | "mitosis" | "toxic-bloom"
+  | "bloodlust"
+  | "directed-evolution"
+  | "mitosis"
+  | "toxic-bloom"
+  | "dormancy"
+  | "biofilm"
+  | "decoy"
+  | "migration"
+  | "regeneration"
+  | "conversion"
 
 export interface Ability {
   id: AbilityId
   dnaCost: number
   cooldownSeconds: number
+  /** Needs a position in the arena. */
+  targeted: boolean
 }
+
+export type EffectKind =
+  | "bloodlust"
+  | "directed-evolution"
+  | "toxic-bloom"
+  | "nutrient-bloom"
+  | "famine"
+  | "dormancy"
+  | "biofilm"
+  | "decoy"
+  | "migration"
+  | "regeneration"
 
 /** Timed modifier applied by abilities and the environment. */
 export interface Effect {
   id: string
-  kind:
-    | "bloodlust"
-    | "directed-evolution"
-    | "toxic-bloom"
-    | "nutrient-bloom"
-    | "famine"
-  /** Owner: boosted by bloodlust / directed-evolution, immune to its own toxic-bloom. */
+  kind: EffectKind
+  /** Owner: boosted by its own effects, immune to its own toxic-bloom. */
   speciesId?: SpeciesId
-  /** Zone centre and radius for toxic-bloom and nutrient-bloom. */
+  /** Zone centre and radius for area effects. */
   position?: Point
   radius?: number
   /** Gene favoured by directed-evolution mutations. */
   gene?: Gene
-  /** Bloodlust damage bonus, toxin damage per second, bloom spawns per second or famine fraction. */
+  /** Bonus, damage or healing per second, bloom spawns per second or famine fraction. */
   strength: number
   expiresAt: number
+}
+
+export type HazardKind = "toxin" | "vent" | "frost"
+
+/** Environmental danger. Visible from `warnsAt`, harmful between `startsAt` and `endsAt`. */
+export interface Hazard {
+  id: string
+  kind: HazardKind
+  position: Point
+  radius: number
+  strength: number
+  startsAt: number
+  endsAt: number
+}
+
+export interface Obstacle {
+  position: Point
+  radius: number
+}
+
+/** A rich feeding ground. Holding it with more cells than any rival team pays DNA. */
+export interface Hotspot {
+  id: string
+  position: Point
+  radius: number
+  ownerId: SpeciesId | null
+  /** Seconds held by the current owner toward the next payout. */
+  held: number
 }
 
 export interface SpeciesCounters {
@@ -132,6 +248,26 @@ export type SimulationEvent =
       killerId: string | null
       killerSpeciesId: SpeciesId | null
     }
+  | {
+      type: "branch"
+      organismId: string
+      speciesId: SpeciesId
+      cladeId: number
+    }
+  | { type: "discovery"; speciesId: SpeciesId; adaptationId: AdaptationId }
+  | { type: "hotspot"; hotspotId: string; speciesId: SpeciesId }
+  | { type: "ability"; speciesId: SpeciesId; abilityId: AbilityId }
+  | { type: "environment"; kind: "bloom" | "famine" | HazardKind }
+
+export type AdaptationId =
+  | "venom-spines"
+  | "jet-siphon"
+  | "mycelial-link"
+  | "spore-burst"
+  | "echo-sense"
+  | "armored-cyst"
+  | "pack-hunter"
+  | "gene-splicer"
 
 export interface MatchResult {
   reason: "time" | "elimination"
@@ -143,14 +279,31 @@ export type MatchState =
   | { phase: "setup" | "running"; elapsedSeconds: number }
   | { phase: "finished"; elapsedSeconds: number; result: MatchResult }
 
+/** Population per colony every few seconds, for graphs and the match report. */
+export interface HistorySample {
+  time: number
+  population: Population
+  dna: Population
+}
+
 export interface WorldState {
   seed: number
+  config: MatchConfig
+  /** Circular dish: radius from the centre, inside a width x height square. */
+  arena: { width: number; height: number; radius: number }
   match: MatchState
   species: Record<SpeciesId, Species>
   organisms: Organism[]
   nutrients: Nutrient[]
   pheromones: Pheromone[]
   effects: Effect[]
+  hazards: Hazard[]
+  obstacles: Obstacle[]
+  hotspots: Hotspot[]
+  clades: Clade[]
+  /** Adaptations each colony has expressed at least once. */
+  discoveries: Record<SpeciesId, AdaptationId[]>
+  history: HistorySample[]
   /** Cumulative per-species counters since the match started. */
   counters: Record<SpeciesId, SpeciesCounters>
   /** Events produced by the latest engine update only. */
@@ -162,6 +315,8 @@ export interface WorldState {
   accumulator: number
   nextId: number
   nutrientBudget: number
+  /** Match-clock second of the next environmental event. */
+  nextEventAt: number
   /** Owned and written by src/gameplay: DNA cooldowns, mutation offers, rival timers. */
   gameplay: GameplayState
 }

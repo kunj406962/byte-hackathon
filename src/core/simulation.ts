@@ -1,12 +1,23 @@
 import { createRng } from "@inglorious/utils/math/rng.js"
 
 import { applyOffspringModifier } from "../gameplay/evolution"
-import { ARENA, POPULATION_LIMIT, TUNING } from "./constants"
-import { mutate, phenotype, type Rng } from "./genetics"
+import type { Biome } from "./biomes"
+import { limitsFor, STANCES, TUNING } from "./constants"
+import { driftAt, tickEnvironment } from "./environment"
+import {
+  branchName,
+  geneticDistance,
+  mutate,
+  phenotype,
+  type Rng,
+  type Traits,
+} from "./genetics"
+import { Grid } from "./grid"
 import type {
   Behavior,
   Effect,
   Gene,
+  Hazard,
   Nutrient,
   Organism,
   PheromoneMode,
@@ -14,17 +25,24 @@ import type {
   SpeciesId,
   WorldState,
 } from "./types"
-import { clampToArena, spawnNutrient, spawnOrganism } from "./world"
+import { biomeOf, clampToArena, placeNutrient, spawnOrganism } from "./world"
 
 type Lookup<T> = Map<string, T>
 
 const dist2 = (a: Point, b: Point) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, value))
 
 /**
- * Advance by real seconds in fixed ticks. The same seed, deltas and inputs give the same world.
- * Clears `world.events`, then fills it with this call's feed, birth and death events.
+ * Advance by real seconds in fixed ticks. The same seed, commands and tick count give the same
+ * world whatever the deltas. Clears `world.events`, then fills it with this call's events.
+ * `afterTick` runs game rules once per tick; `from` is where that tick's events start.
  */
-export function advanceWorld(world: WorldState, deltaSeconds: number) {
+export function advanceWorld(
+  world: WorldState,
+  deltaSeconds: number,
+  afterTick?: (from: number) => boolean | void,
+) {
   world.events = []
   if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) return
   world.accumulator = Math.min(
@@ -34,10 +52,14 @@ export function advanceWorld(world: WorldState, deltaSeconds: number) {
   const rng = createRng({ state: world.rngState })
   // Epsilon absorbs float drift so 1 second is exactly 30 ticks.
   while (world.accumulator >= TUNING.tick - 1e-9) {
+    const from = world.events.length
     stepWorld(world, rng)
     world.accumulator = Math.max(0, world.accumulator - TUNING.tick)
+    world.rngState = rng.getState()
+    if (afterTick?.(from)) return
+    // Rules such as Mitosis draw from the same stream.
+    rng.setState(world.rngState)
   }
-  world.rngState = rng.getState()
 }
 
 // ---------- seams for abilities, environment and tactics ----------
@@ -53,7 +75,7 @@ export function placePheromone(
   world.pheromones.push({
     id: `p${world.nextId++}`,
     speciesId,
-    position: clampToArena(position, 0),
+    position: clampToArena(world, position, 0),
     mode,
     radius,
     expiresAt: world.time + seconds,
@@ -83,159 +105,250 @@ export function triggerMitosis(world: WorldState, speciesId: SpeciesId) {
     if (organism.energy < maxEnergy * TUNING.mitosisMinShare) continue
     if (divide(world, organism, rng, null)) born++
   }
-  world.rngState = rng.getState()
+  // A refused Mitosis must leave no trace: only accepted commands are replayed.
+  if (born > 0) world.rngState = rng.getState()
   return born
 }
 
 // ---------- tick ----------
 
+/** Effects acting on one colony this tick. */
+interface Colony {
+  team: number
+  /** Wildlife that never attacks scares nobody. */
+  harmless: boolean
+  neutral: boolean
+  bloodlust: number
+  evolution: Gene | null
+  dormant: boolean
+  regeneration: number
+  migration: Effect | null
+  stance: (typeof STANCES)["balanced"]
+}
+
+interface Tick {
+  world: WorldState
+  rng: Rng
+  biome: Biome
+  colonies: Record<SpeciesId, Colony>
+  organisms: Organism[]
+  byId: Lookup<Organism>
+  nutrients: Lookup<Nutrient>
+  cells: Grid
+  food: Grid
+  toxins: Effect[]
+  biofilms: Effect[]
+  decoys: Effect[]
+  hazards: Hazard[]
+}
+
+const CELL = 48
+// Scratch grids, one pair per dish size; nothing survives a tick.
+const grids = new Map<number, { cells: Grid; food: Grid }>()
+function gridsFor(size: number) {
+  let pair = grids.get(size)
+  if (!pair) {
+    pair = { cells: new Grid(size, CELL), food: new Grid(size, CELL) }
+    grids.set(size, pair)
+  }
+  return pair
+}
+
+function readColonies(world: WorldState) {
+  const colonies: Record<SpeciesId, Colony> = {}
+  for (const species of Object.values(world.species))
+    colonies[species.id] = {
+      team: species.team,
+      neutral: species.controller === "neutral",
+      harmless:
+        species.controller === "neutral" && species.genome.aggression === 0,
+      bloodlust: 0,
+      evolution: null,
+      dormant: false,
+      regeneration: 0,
+      migration: null,
+      stance: STANCES[species.stance],
+    }
+  for (const effect of world.effects) {
+    const colony = effect.speciesId ? colonies[effect.speciesId] : undefined
+    if (!colony) continue
+    if (effect.kind === "bloodlust") colony.bloodlust = effect.strength
+    else if (effect.kind === "directed-evolution" && effect.gene)
+      colony.evolution = effect.gene
+    else if (effect.kind === "dormancy") colony.dormant = true
+    else if (effect.kind === "regeneration")
+      colony.regeneration = effect.strength
+    else if (effect.kind === "migration") colony.migration = effect
+  }
+  return colonies
+}
+
 export function stepWorld(world: WorldState, rng: Rng) {
-  const dt = TUNING.tick
   world.tick++
   // Derived from the tick count so the clock never drifts.
-  world.time = world.tick * dt
-  world.pheromones = world.pheromones.filter((p) => p.expiresAt > world.time)
-  world.effects = world.effects.filter((e) => e.expiresAt > world.time)
+  world.time = world.tick * TUNING.tick
+  const now = world.time
+  if (world.pheromones.some((p) => p.expiresAt <= now))
+    world.pheromones = world.pheromones.filter((p) => p.expiresAt > now)
+  if (world.effects.some((e) => e.expiresAt <= now))
+    world.effects = world.effects.filter((e) => e.expiresAt > now)
 
-  const bloodlust: Partial<Record<SpeciesId, number>> = {}
-  const evolution: Partial<Record<SpeciesId, Gene>> = {}
-  let famine = 0
-  for (const effect of world.effects) {
-    if (effect.kind === "bloodlust" && effect.speciesId)
-      bloodlust[effect.speciesId] = effect.strength
-    if (effect.kind === "directed-evolution" && effect.speciesId && effect.gene)
-      evolution[effect.speciesId] = effect.gene
-    if (effect.kind === "famine") famine = Math.max(famine, effect.strength)
-  }
-
-  replenishNutrients(world, rng, dt, famine)
+  tickEnvironment(world, rng)
 
   const { organisms } = world
-  const byId: Lookup<Organism> = new Map(organisms.map((o) => [o.id, o]))
-  const nutrients: Lookup<Nutrient> = new Map(
-    world.nutrients.map((n) => [n.id, n]),
-  )
+  const { cells, food } = gridsFor(world.arena.width)
+  cells.rebuild(organisms)
+  food.rebuild(world.nutrients)
+  const ofKind = (kind: Effect["kind"]) =>
+    world.effects.filter((e) => e.kind === kind && e.position)
+  const t: Tick = {
+    world,
+    rng,
+    biome: biomeOf(world),
+    colonies: readColonies(world),
+    organisms,
+    byId: new Map(organisms.map((o) => [o.id, o])),
+    nutrients: new Map(world.nutrients.map((n) => [n.id, n])),
+    cells,
+    food,
+    toxins: ofKind("toxic-bloom"),
+    biofilms: ofKind("biofilm"),
+    decoys: ofKind("decoy"),
+    hazards: world.hazards.filter((h) => h.startsAt <= now && h.endsAt > now),
+  }
 
   // Staggered perception: each organism re-thinks every perceptionEvery ticks.
   for (const o of organisms)
     if (o.seq % TUNING.perceptionEvery === world.tick % TUNING.perceptionEvery)
-      decide(world, o, bloodlust[o.speciesId] ?? 0)
+      decide(t, o)
 
-  const push = separation(organisms)
-  for (let i = 0; i < organisms.length; i++) {
-    const o = organisms[i]
-    move(world, o, push[i], byId, nutrients, rng, bloodlust[o.speciesId] ?? 0)
-  }
+  const push = separation(t)
+  for (let i = 0; i < organisms.length; i++) move(t, organisms[i]!, push, i)
 
   // Shuffled interaction order: array position (spawn block) never gives a species first pick.
   const order = organisms.map((_, i) => i)
   for (let i = order.length - 1; i > 0; i--) {
     const j = rng.random(i)
-    ;[order[i], order[j]] = [order[j], order[i]]
+    ;[order[i], order[j]] = [order[j]!, order[i]!]
   }
   for (const index of order) {
-    const o = organisms[index]
-    if (o.health > 0)
-      interact(world, o, byId, nutrients, bloodlust[o.speciesId] ?? 0)
+    const o = organisms[index]!
+    if (o.health > 0) interact(t, o)
   }
   for (const index of order) {
-    const o = organisms[index]
+    const o = organisms[index]!
     if (o.health <= 0) continue
-    metabolize(world, o)
+    metabolize(t, o)
+    const colony = t.colonies[o.speciesId]!
+    if (colony.dormant || colony.neutral) continue
     const { maxEnergy, reproThreshold } = phenotype(o.genome)
     if (o.reproduceCooldown <= 0 && o.energy >= maxEnergy * reproThreshold)
-      divide(world, o, rng, evolution[o.speciesId] ?? null)
+      divide(world, o, rng, colony.evolution)
   }
 
-  cleanup(world, byId)
+  cleanup(t)
 }
 
-function replenishNutrients(
-  world: WorldState,
-  rng: Rng,
-  dt: number,
-  famine: number,
-) {
-  const { spawnPerSecond, max } = TUNING.nutrient
-  world.nutrientBudget += spawnPerSecond * (1 - famine) * dt
-  while (world.nutrientBudget >= 1) {
-    world.nutrientBudget -= 1
-    if (world.nutrients.length < max) spawnNutrient(world, rng)
+/** Share of environmental harm a cell takes, given its genes and how long it has acclimatised. */
+function exposure(world: WorldState, o: Organism, traits: Traits) {
+  const age = (world.tick - o.bornTick) * TUNING.tick
+  const adapted = traits.acclimate * Math.min(1, age / TUNING.acclimateSeconds)
+  return clamp(1 - traits.resist - adapted, 0.1, 1.4)
+}
+
+function decide(t: Tick, o: Organism) {
+  const { world, organisms } = t
+  const colony = t.colonies[o.speciesId]!
+  if (colony.dormant) {
+    o.behavior = "dormant"
+    o.targetId = null
+    o.helpId = null
+    return
   }
-  for (const effect of world.effects)
-    if (
-      effect.kind === "nutrient-bloom" &&
-      effect.position &&
-      rng.random() < effect.strength * dt
-    )
-      spawnNutrient(world, rng, effect.position, effect.radius ?? 60)
-}
-
-function decide(world: WorldState, o: Organism, bloodlust: number) {
   const traits = phenotype(o.genome)
-  const range2 = TUNING.perception ** 2
+  const range = traits.range * t.biome.visibility
+  const range2 = range * range
+  const { x, y } = o.position
   let food: Nutrient | null = null
   let foodD2 = range2
-  for (const n of world.nutrients) {
+  t.food.near(x, y, range, (index) => {
+    const n = world.nutrients[index]!
     const d2 = dist2(o.position, n.position)
     if (d2 < foodD2 && n.energy > 0) {
       foodD2 = d2
       food = n
     }
-  }
+  })
   let enemy: Organism | null = null
   let enemyD2 = range2
   let friends = 0
   let allyHealth = 0
   let threat = 0
-  const flock = { x: 0, y: 0 }
-  const align = { x: 0, y: 0 }
-  for (const other of world.organisms) {
-    if (other === o || other.health <= 0) continue
+  let needy: string | null = null
+  let need: number = TUNING.cooperation.needBelow
+  let flockX = 0
+  let flockY = 0
+  let alignX = 0
+  let alignY = 0
+  t.cells.near(x, y, range, (index) => {
+    const other = organisms[index]!
+    if (other === o || other.health <= 0) return
     const d2 = dist2(o.position, other.position)
-    if (d2 >= range2) continue
+    if (d2 >= range2) return
     if (other.speciesId === o.speciesId) {
       friends++
       allyHealth += other.health
-      flock.x += other.position.x
-      flock.y += other.position.y
-      align.x += other.velocity.x
-      align.y += other.velocity.y
-      continue
+      flockX += other.position.x
+      flockY += other.position.y
+      alignX += other.velocity.x
+      alignY += other.velocity.y
+      if (traits.share > 0 && d2 < TUNING.helpRange ** 2) {
+        const hunger = other.energy / phenotype(other.genome).maxEnergy
+        if (hunger < need) {
+          need = hunger
+          needy = other.id
+        }
+      }
+      return
     }
-    threat += phenotype(other.genome).damage * other.health
+    const them = t.colonies[other.speciesId]!
+    if (them.team === colony.team) {
+      allyHealth += other.health
+      return
+    }
+    if (!them.harmless) threat += phenotype(other.genome).damage * other.health
     if (d2 < enemyD2) {
       enemyD2 = d2
       enemy = other
     }
-  }
+  })
+  o.helpId = needy
+  o.allies = Math.min(friends, TUNING.cooperation.packSize)
   o.flock = friends
-    ? {
-        x: flock.x / friends - o.position.x,
-        y: flock.y / friends - o.position.y,
-      }
+    ? { x: flockX / friends - x, y: flockY / friends - y }
     : { x: 0, y: 0 }
   o.align = friends
-    ? { x: align.x / friends, y: align.y / friends }
+    ? { x: alignX / friends, y: alignY / friends }
     : { x: 0, y: 0 }
 
+  // Closures hide these assignments from the type checker.
+  const meal = food as Nutrient | null
+  const foe = enemy as Organism | null
+  const { bloodlust, stance, migration } = colony
   const hunger = 1 - o.energy / traits.maxEnergy
   const wounded = o.health / traits.maxHealth < 0.35
   // Relative strength: my damage × (my health + half my visible friends') vs all visible enemies.
   const power = traits.damage * (1 + bloodlust) * (o.health + allyHealth * 0.5)
   const outmatched = threat > power * 1.3
-  const bold = enemy && !outmatched && !wounded
+  const bold = foe && !outmatched && !wounded
   // Mobbing: an enemy close to my group (not just to me) is worth fighting when I have company.
   const near = (p: Point) =>
-    dist2(p, enemy?.position ?? p) < TUNING.combat.defendRange ** 2
-  const groupCentre = {
-    x: o.position.x + o.flock.x,
-    y: o.position.y + o.flock.y,
-  }
+    dist2(p, foe?.position ?? p) < TUNING.combat.defendRange ** 2
   const threatened =
-    enemy &&
+    foe &&
     (near(o.position) ||
-      (friends >= TUNING.swarm.mobAllies && near(groupCentre)))
+      (friends >= TUNING.swarm.mobAllies &&
+        near({ x: x + o.flock.x, y: y + o.flock.y })))
   const attract = world.pheromones.find(
     (p) =>
       p.speciesId === o.speciesId &&
@@ -243,54 +356,71 @@ function decide(world: WorldState, o: Organism, bloodlust: number) {
       dist2(o.position, p.position) <
         Math.max(p.radius * 2, TUNING.pheromone.recruit) ** 2,
   )
+  const decoy = traits.decoyImmune
+    ? undefined
+    : t.decoys.find(
+        (e) =>
+          t.colonies[e.speciesId!]?.team !== colony.team &&
+          dist2(o.position, e.position!) < e.radius! ** 2,
+      )
 
-  // Utility AI: highest score wins.
-  const options: [Behavior, number, string | null][] = [
-    ["explore", 0.25, null],
-    ["forage", food ? 0.3 + hunger * 1.2 : 0, food?.id ?? null],
-    [
-      "hunt",
-      bold
-        ? traits.aggression * 1.6 +
-          bloodlust * TUNING.bloodlust.hunt +
-          hunger * 0.3
-        : 0,
-      enemy?.id ?? null,
-    ],
-    ["defend", bold && threatened ? 0.7 : 0, enemy?.id ?? null],
-    [
+  // Utility AI: highest score wins. A colony's own marker outranks a rival's decoy.
+  let behavior: Behavior = "explore"
+  let targetId: string | null = null
+  let best = 0.25
+  const consider = (score: number, next: Behavior, id: string) => {
+    if (score <= best) return
+    best = score
+    behavior = next
+    targetId = id
+  }
+  if (meal) consider((0.3 + hunger * 1.2) * stance.forage, "forage", meal.id)
+  if (foe && bold) {
+    const appetite =
+      traits.aggression * 1.6 + bloodlust * TUNING.bloodlust.hunt + hunger * 0.3
+    // Grazers eat plants only; everyone else hunts by temperament.
+    if (!colony.harmless) consider(appetite * stance.hunt, "hunt", foe.id)
+    if (threatened && !t.colonies[foe.speciesId]!.harmless)
+      consider(0.7 * stance.defend, "defend", foe.id)
+  }
+  if (foe && !bold && !t.colonies[foe.speciesId]!.harmless)
+    consider(
+      (0.5 + (1 - traits.aggression) * 0.9) * stance.flee,
       "flee",
-      enemy && !bold ? 0.5 + (1 - traits.aggression) * 0.9 : 0,
-      enemy?.id ?? null,
-    ],
-    ["rally", attract ? 0.85 : 0, attract?.id ?? null],
-  ]
-  let best = options[0]
-  for (const option of options) if (option[1] > best[1]) best = option
-  ;[o.behavior, , o.targetId] = best
+      foe.id,
+    )
+  if (decoy) consider(0.8, "lured", decoy.id)
+  if (attract) consider(0.85, "rally", attract.id)
+  if (migration) consider(9, "migrate", migration.id)
+  o.behavior = behavior
+  o.targetId = targetId
 }
 
-function separation(organisms: Organism[]) {
-  // shortcut: O(n²) pair scan, ~0.2ms at 300 organisms; add a uniform grid if the cap grows.
+/** Pairwise push for overlapping cells, as flat x,y pairs. */
+let pushes = new Float64Array(1024)
+function separation({ organisms, cells }: Tick) {
   const radius = TUNING.radius * 2 + 2
-  const push = organisms.map(() => ({ x: 0, y: 0 }))
+  if (pushes.length < organisms.length * 2)
+    pushes = new Float64Array(organisms.length * 4)
+  pushes.fill(0, 0, organisms.length * 2)
   for (let i = 0; i < organisms.length; i++) {
-    const a = organisms[i].position
-    for (let j = i + 1; j < organisms.length; j++) {
-      const b = organisms[j].position
+    const a = organisms[i]!.position
+    cells.near(a.x, a.y, radius, (j) => {
+      if (j <= i) return
+      const b = organisms[j]!.position
       const dx = a.x - b.x
       const dy = a.y - b.y
       const d2 = dx * dx + dy * dy
-      if (d2 >= radius * radius || d2 === 0) continue
+      if (d2 >= radius * radius || d2 === 0) return
       const d = Math.sqrt(d2)
       const f = (radius - d) / d
-      push[i].x += dx * f
-      push[i].y += dy * f
-      push[j].x -= dx * f
-      push[j].y -= dy * f
-    }
+      pushes[i * 2]! += dx * f
+      pushes[i * 2 + 1]! += dy * f
+      pushes[j * 2]! -= dx * f
+      pushes[j * 2 + 1]! -= dy * f
+    })
   }
-  return push
+  return pushes
 }
 
 const THROTTLE: Record<Behavior, number> = {
@@ -300,33 +430,46 @@ const THROTTLE: Record<Behavior, number> = {
   defend: 0.8,
   flee: 1,
   rally: 0.95,
+  migrate: 1,
+  lured: 0.85,
+  dormant: 1,
 }
 
-function move(
-  world: WorldState,
-  o: Organism,
-  push: Point,
-  byId: Lookup<Organism>,
-  nutrients: Lookup<Nutrient>,
-  rng: Rng,
-  bloodlust: number,
-) {
+function targetOf(t: Tick, o: Organism): Point | null {
+  const id = o.targetId
+  if (!id) return null
+  switch (o.behavior) {
+    case "forage":
+      return t.nutrients.get(id)?.position ?? null
+    case "rally":
+      return t.world.pheromones.find((p) => p.id === id)?.position ?? null
+    case "migrate":
+    case "lured":
+      return t.world.effects.find((e) => e.id === id)?.position ?? null
+    case "hunt":
+    case "defend":
+    case "flee": {
+      const other = t.byId.get(id)
+      return other && other.health > 0 ? other.position : null
+    }
+    default:
+      return null
+  }
+}
+
+function move(t: Tick, o: Organism, push: Float64Array, index: number) {
   const dt = TUNING.tick
   const { steer } = TUNING
+  const { world, rng } = t
+  const colony = t.colonies[o.speciesId]!
   const traits = phenotype(o.genome)
-  const id = o.targetId ?? ""
-  let target: Point | null = null
-  if (o.behavior === "forage") target = nutrients.get(id)?.position ?? null
-  else if (o.behavior === "rally")
-    target = world.pheromones.find((p) => p.id === id)?.position ?? null
-  else if (o.behavior !== "explore") {
-    const other = byId.get(id)
-    target = other && other.health > 0 ? other.position : null
-  }
-  if (!target) o.behavior = "explore"
+  const { radius: dish } = world.arena
+  const target = targetOf(t, o)
+  if (!target && o.behavior !== "dormant") o.behavior = "explore"
 
   let dx: number
   let dy: number
+  const flockLen = Math.hypot(o.flock.x, o.flock.y)
   if (target) {
     const sign = o.behavior === "flee" ? -1 : 1
     const len =
@@ -334,7 +477,6 @@ function move(
     dx = (sign * (target.x - o.position.x)) / len
     dy = (sign * (target.y - o.position.y)) / len
     // Retreat toward the swarm so prey regroup into a defensible cluster.
-    const flockLen = Math.hypot(o.flock.x, o.flock.y)
     if (o.behavior === "flee" && flockLen > 1) {
       dx += (o.flock.x / flockLen) * TUNING.swarm.retreatToGroup
       dy += (o.flock.y / flockLen) * TUNING.swarm.retreatToGroup
@@ -346,10 +488,10 @@ function move(
   }
 
   // Lightweight cohesion and alignment from cached perception.
-  const flockLen = Math.hypot(o.flock.x, o.flock.y)
   if (flockLen > 1) {
-    dx += (o.flock.x / flockLen) * steer.cohesion
-    dy += (o.flock.y / flockLen) * steer.cohesion
+    const pull = steer.cohesion * traits.cohesion * colony.stance.cohesion
+    dx += (o.flock.x / flockLen) * pull
+    dy += (o.flock.y / flockLen) * pull
   }
   const alignLen = Math.hypot(o.align.x, o.align.y)
   if (alignLen > 1) {
@@ -370,16 +512,49 @@ function move(
     dy += (p.position.y - o.position.y) * w
   }
 
-  // Soft walls.
-  if (o.position.x < steer.edge) dx += 1 - o.position.x / steer.edge
-  if (o.position.x > ARENA.width - steer.edge)
-    dx -= 1 - (ARENA.width - o.position.x) / steer.edge
-  if (o.position.y < steer.edge) dy += 1 - o.position.y / steer.edge
-  if (o.position.y > ARENA.height - steer.edge)
-    dy -= 1 - (ARENA.height - o.position.y) / steer.edge
+  // Soft walls: the rim and every obstacle push back before contact.
+  const rx = o.position.x - dish
+  const ry = o.position.y - dish
+  const rim = Math.hypot(rx, ry)
+  if (rim > dish - steer.edge) {
+    const w = (1 - (dish - rim) / steer.edge) / rim
+    dx -= rx * w
+    dy -= ry * w
+  }
+  for (const rock of world.obstacles) {
+    const ox = o.position.x - rock.position.x
+    const oy = o.position.y - rock.position.y
+    const reach = rock.radius + steer.edge
+    const d2 = ox * ox + oy * oy
+    if (d2 >= reach * reach || d2 === 0) continue
+    const d = Math.sqrt(d2)
+    const w = (1.6 * (1 - (d - rock.radius) / steer.edge)) / d
+    // Outward plus a sideways slip, so a cell rounds the rock instead of stalling on it.
+    const side = ox * dy - oy * dx > 0 ? 1 : -1
+    dx += (ox - oy * side * 0.8) * w
+    dy += (oy + ox * side * 0.8) * w
+  }
 
   // Acceleration-limited velocity change gives smooth, organic turns.
-  const maxSpeed = traits.maxSpeed * (1 + bloodlust * 0.15)
+  let maxSpeed = traits.maxSpeed * (1 + colony.bloodlust * 0.15)
+  let effort = traits.movePerPixel
+  if (t.biome.temperature < 0)
+    maxSpeed *=
+      1 +
+      TUNING.climate.coldSpeed *
+        t.biome.temperature *
+        exposure(world, o, traits)
+  if (o.behavior === "dormant") maxSpeed *= TUNING.dormancy.speed
+  if (o.behavior === "migrate") {
+    maxSpeed *= TUNING.migration.speed
+    effort *= TUNING.migration.moveCost
+  }
+  for (const film of t.biofilms)
+    if (dist2(o.position, film.position!) < film.radius! ** 2)
+      maxSpeed *=
+        t.colonies[film.speciesId!]?.team === colony.team
+          ? TUNING.biofilm.ownSpeed
+          : TUNING.biofilm.enemySpeed
   const len = Math.hypot(dx, dy) || 1
   const speed = maxSpeed * THROTTLE[o.behavior]
   let dvx = (dx / len) * speed - o.velocity.x
@@ -396,34 +571,44 @@ function move(
 
   const before = o.position
   const shove = steer.separation * dt * 10
-  const free = {
-    x: before.x + o.velocity.x * dt + push.x * shove,
-    y: before.y + o.velocity.y * dt + push.y * shove,
+  const swim = {
+    x: before.x + o.velocity.x * dt + push[index * 2]! * shove,
+    y: before.y + o.velocity.y * dt + push[index * 2 + 1]! * shove,
   }
-  const next = clampToArena(free)
-  // Bounce off the hard edge.
-  if (next.x !== free.x) o.velocity.x *= -0.5
-  if (next.y !== free.y) o.velocity.y *= -0.5
+  const travelled = Math.hypot(swim.x - before.x, swim.y - before.y)
+  const drift = driftAt(world, before)
+  if (drift) {
+    // Strong swimmers hold their line; weak ones are carried.
+    const carried =
+      1 - Math.min(1, o.genome.mobility / 60) * TUNING.current.drag
+    swim.x += drift.x * carried * dt
+    swim.y += drift.y * carried * dt
+  }
+  const next = clampToArena(world, swim)
+  // Bounce off whatever was hit.
+  if (next.x !== swim.x || next.y !== swim.y) {
+    const nx = next.x - swim.x
+    const ny = next.y - swim.y
+    const n2 = nx * nx + ny * ny
+    const into = Math.min(0, o.velocity.x * nx + o.velocity.y * ny) / n2
+    o.velocity.x -= 1.5 * into * nx
+    o.velocity.y -= 1.5 * into * ny
+  }
   o.position = next
-  const travelled = Math.hypot(next.x - before.x, next.y - before.y)
-  o.energy = Math.max(0, o.energy - travelled * traits.movePerPixel)
+  o.energy = Math.max(0, o.energy - travelled * effort)
 }
 
-function interact(
-  world: WorldState,
-  o: Organism,
-  byId: Lookup<Organism>,
-  nutrients: Lookup<Nutrient>,
-  bloodlust: number,
-) {
+function interact(t: Tick, o: Organism) {
   const dt = TUNING.tick
+  const { world } = t
   const traits = phenotype(o.genome)
   o.attackCooldown = Math.max(0, o.attackCooldown - dt)
   o.reproduceCooldown = Math.max(0, o.reproduceCooldown - dt)
-  const counters = world.counters[o.speciesId]
+  const counters = world.counters[o.speciesId]!
 
   // Bites are capped by the nutrient's remainder and free capacity.
-  const food = nutrients.get(o.targetId ?? "")
+  const food =
+    o.behavior === "forage" ? t.nutrients.get(o.targetId!) : undefined
   const reach = TUNING.radius + TUNING.nutrient.reach
   if (
     food &&
@@ -459,13 +644,24 @@ function interact(
   // One hit per cooldown, applied at once: a dead target is skipped, so no double kill or damage.
   if (o.behavior !== "hunt" && o.behavior !== "defend") return
   if (o.attackCooldown > 0 || o.energy < traits.attackCost) return
-  const target = byId.get(o.targetId ?? "")
-  if (!target || target.health <= 0 || target.speciesId === o.speciesId) return
+  const target = t.byId.get(o.targetId ?? "")
+  if (!target || target.health <= 0) return
+  const mine = t.colonies[o.speciesId]!
+  const theirs = t.colonies[target.speciesId]!
+  if (theirs.team === mine.team) return
   const range = TUNING.radius * 2 + TUNING.combat.reach
   if (dist2(o.position, target.position) > range * range) return
+  const pack = 1 + (traits.pack * o.allies) / TUNING.cooperation.packSize
+  let guard = theirs.dormant ? TUNING.dormancy.mitigation : 1
+  for (const film of t.biofilms)
+    if (
+      t.colonies[film.speciesId!]?.team === theirs.team &&
+      dist2(target.position, film.position!) < film.radius! ** 2
+    )
+      guard = Math.min(guard, TUNING.biofilm.mitigation)
   o.attackCooldown = TUNING.combat.cooldown
-  o.energy -= traits.attackCost * (1 + bloodlust)
-  target.health -= traits.damage * (1 + bloodlust)
+  o.energy -= traits.attackCost * (1 + mine.bloodlust)
+  target.health -= traits.damage * (1 + mine.bloodlust) * pack * guard
   target.lastHarm = "combat"
   if (target.health <= 0) {
     target.killerId = o.id
@@ -474,28 +670,124 @@ function interact(
   }
 }
 
-function metabolize(world: WorldState, o: Organism) {
+function metabolize(t: Tick, o: Organism) {
   const dt = TUNING.tick
   const { health } = TUNING
+  const { world } = t
+  const colony = t.colonies[o.speciesId]!
   const traits = phenotype(o.genome)
-  o.energy -= traits.basalBurn * dt
+  const { temperature } = t.biome
+  let burn = traits.basalBurn
+  if (temperature)
+    burn *=
+      1 +
+      TUNING.climate.burn * Math.abs(temperature) * exposure(world, o, traits)
+  if (colony.dormant) burn *= TUNING.dormancy.burn
+  o.energy -= burn * dt
   if (o.energy <= 0) {
     o.energy = 0
     o.health -= health.starve * dt
     o.lastHarm = "starvation"
-  } else if (o.health < traits.maxHealth && o.energy > traits.maxEnergy * 0.5) {
-    const healed = Math.min(health.regen * dt, traits.maxHealth - o.health)
-    o.health += healed
-    o.energy -= healed * health.regenCost
+  } else if (o.health < traits.maxHealth) {
+    // Resting cells mend slowly when well fed; Regeneration mends fast as long as energy lasts.
+    const rate =
+      colony.regeneration +
+      (o.energy > traits.maxEnergy * 0.5 ? health.regen : 0)
+    if (rate > 0) {
+      const price = colony.regeneration
+        ? TUNING.regenerationCost
+        : health.regenCost
+      const healed = Math.min(
+        rate * dt,
+        traits.maxHealth - o.health,
+        o.energy / price,
+      )
+      o.health += healed
+      o.energy = Math.max(0, o.energy - healed * price)
+    }
   }
-  for (const effect of world.effects) {
-    if (effect.kind !== "toxic-bloom" || !effect.position) continue
-    if (effect.speciesId === o.speciesId) continue
-    if (dist2(o.position, effect.position) < (effect.radius ?? 60) ** 2) {
-      o.health -= effect.strength * dt
+
+  // Cooperation moves energy between kin; it never creates any.
+  if (
+    o.helpId &&
+    traits.share > 0 &&
+    !colony.dormant &&
+    o.energy > traits.maxEnergy * TUNING.cooperation.giveAbove
+  ) {
+    const kin = t.byId.get(o.helpId)
+    if (kin && kin.health > 0) {
+      const gift = Math.min(
+        traits.share * dt,
+        phenotype(kin.genome).maxEnergy - kin.energy,
+      )
+      if (gift > 0) {
+        o.energy -= gift
+        kin.energy += gift
+      }
+    }
+  }
+
+  for (const effect of t.toxins) {
+    if (effect.speciesId && t.colonies[effect.speciesId]?.team === colony.team)
+      continue
+    if (dist2(o.position, effect.position!) < (effect.radius ?? 60) ** 2) {
+      o.health -= effect.strength * dt * exposure(world, o, traits)
       o.lastHarm = "toxin"
     }
   }
+  for (const hazard of t.hazards)
+    if (dist2(o.position, hazard.position) < hazard.radius ** 2) {
+      o.health -= hazard.strength * dt * exposure(world, o, traits)
+      o.lastHarm = hazard.kind === "toxin" ? "toxin" : "hazard"
+    }
+}
+
+/** Records traits a colony expresses for the first time. */
+export function noteAdaptations(world: WorldState, o: Organism) {
+  const known = world.discoveries[o.speciesId]
+  if (!known) return
+  for (const id of phenotype(o.genome).adaptations) {
+    if (known.includes(id)) continue
+    known.push(id)
+    world.events.push({
+      type: "discovery",
+      speciesId: o.speciesId,
+      adaptationId: id,
+    })
+  }
+}
+
+/** The branch an offspring belongs to: its parent's, or a new one once it has drifted far enough. */
+function branchFor(
+  world: WorldState,
+  parent: Organism,
+  genome: Organism["genome"],
+  kin: number,
+) {
+  const { branch } = TUNING
+  const home = world.clades[parent.clade]
+  if (
+    !home ||
+    kin < branch.minColony ||
+    geneticDistance(genome, home.founder) < branch.distance
+  )
+    return parent.clade
+  const living = world.clades.filter(
+    (c) => c.speciesId === parent.speciesId && c.alive > 0,
+  ).length
+  if (living >= branch.maxAlive) return parent.clade
+  const id = world.clades.length
+  world.clades.push({
+    id,
+    speciesId: parent.speciesId,
+    parentId: home.id,
+    name: branchName(genome, home.founder, id),
+    founder: genome,
+    bornTick: world.tick,
+    alive: 0,
+    peak: 0,
+  })
+  return id
 }
 
 /** Cell division. Energy moves from parent to child; the overhead is lost, never created. */
@@ -505,11 +797,12 @@ function divide(
   rng: Rng,
   bias: Gene | null,
 ) {
-  if (world.organisms.length >= POPULATION_LIMIT) return false
+  const limits = limitsFor(world.config.colonies.length)
+  if (world.organisms.length >= limits.total) return false
   let kin = 0
   for (const o of world.organisms)
     if (o.speciesId === parent.speciesId && o.health > 0) kin++
-  if (kin >= TUNING.speciesLimit) return false
+  if (kin >= limits.species) return false
 
   // Random mutation, then the species' directed-evolution pull (budget-safe, non-compounding).
   const genome = applyOffspringModifier(
@@ -528,6 +821,7 @@ function divide(
   parent.reproduceCooldown = phenotype(parent.genome).reproCooldown
 
   const angle = rng.random() * Math.PI * 2
+  const clade = branchFor(world, parent, genome, kin)
   const child = spawnOrganism(
     world,
     parent.speciesId,
@@ -539,45 +833,59 @@ function divide(
     parent.generation + 1,
     parent.id,
     rng,
+    clade,
   )
   child.energy = childEnergy
   child.health = childTraits.maxHealth * childTraits.childHealthShare
-  world.counters[parent.speciesId].births++
+  world.counters[parent.speciesId]!.births++
   world.events.push({
     type: "birth",
     organismId: child.id,
     speciesId: child.speciesId,
     parentId: parent.id,
   })
+  if (clade !== parent.clade)
+    world.events.push({
+      type: "branch",
+      organismId: child.id,
+      speciesId: child.speciesId,
+      cladeId: clade,
+    })
+  noteAdaptations(world, child)
   return true
 }
 
-function cleanup(world: WorldState, byId: Lookup<Organism>) {
-  const living: Organism[] = []
-  for (const o of world.organisms) {
-    if (o.health > 0) {
-      living.push(o)
-      continue
+function cleanup({ world, byId }: Tick) {
+  if (world.organisms.some((o) => o.health <= 0)) {
+    const living: Organism[] = []
+    for (const o of world.organisms) {
+      if (o.health > 0) {
+        living.push(o)
+        continue
+      }
+      const counters = world.counters[o.speciesId]!
+      counters.deaths++
+      if (o.lastHarm === "starvation") counters.starvations++
+      const branch = world.clades[o.clade]
+      if (branch) branch.alive--
+      world.events.push({
+        type: "death",
+        organismId: o.id,
+        speciesId: o.speciesId,
+        cause: o.lastHarm,
+        killerId: o.killerId,
+        killerSpeciesId: byId.get(o.killerId ?? "")?.speciesId ?? null,
+      })
+      // Corpses return part of the body to the ecosystem, so predators feed on kills.
+      placeNutrient(
+        world,
+        o.position,
+        TUNING.combat.corpseBase + o.energy * TUNING.combat.corpseShare,
+        true,
+      )
     }
-    const counters = world.counters[o.speciesId]
-    counters.deaths++
-    if (o.lastHarm === "starvation") counters.starvations++
-    world.events.push({
-      type: "death",
-      organismId: o.id,
-      speciesId: o.speciesId,
-      cause: o.lastHarm,
-      killerId: o.killerId,
-      killerSpeciesId: byId.get(o.killerId ?? "")?.speciesId ?? null,
-    })
-    // Corpses return part of the body to the ecosystem, so predators feed on kills.
-    world.nutrients.push({
-      id: `n${world.nextId++}`,
-      position: { ...o.position },
-      energy: TUNING.combat.corpseBase + o.energy * TUNING.combat.corpseShare,
-      corpse: true,
-    })
+    world.organisms = living
   }
-  world.organisms = living
-  world.nutrients = world.nutrients.filter((n) => n.energy > 0)
+  if (world.nutrients.some((n) => n.energy <= 0))
+    world.nutrients = world.nutrients.filter((n) => n.energy > 0)
 }
