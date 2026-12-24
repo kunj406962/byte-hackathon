@@ -56,3 +56,4 @@ lerna-debug.log*
 !.env.example
 graphify-out/
 .playwright-cli/
+dist-server

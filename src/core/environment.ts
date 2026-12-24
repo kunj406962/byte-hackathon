@@ -18,7 +18,7 @@ const SAMPLE_EVERY = 90
 const WILDLIFE_EVERY = 240
 const TIDE_SECONDS = 24
 /** Loose food drifts slower than the water around it. */
-const FOOD_DRIFT = 0.6
+export const FOOD_DRIFT = 0.6
 
 /** How each hazard looks in time and space. `feast` is the food an ended hazard leaves behind. */
 const HAZARDS: Record<

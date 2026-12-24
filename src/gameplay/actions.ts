@@ -411,6 +411,10 @@ export function applyGameplayAction(
       return selectMutation(world, action)
     case "SET_STANCE":
       return setStance(world, action)
+    case "SET_CONTROLLER":
+      if (!isSpecies(world, action.speciesId)) return reject("unknown-species")
+      world.species[action.speciesId]!.controller = action.controller
+      return ok
     case "SANDBOX_TOOL":
       return useSandboxTool(world, action)
     default:

@@ -47,6 +47,7 @@ const TACTICS = new Set<unknown>([
   "ACTIVATE_ABILITY",
   "SELECT_MUTATION",
   "SET_STANCE",
+  "SET_CONTROLLER",
   "SANDBOX_TOOL",
 ] satisfies TacticalAction["type"][])
 
@@ -135,7 +136,11 @@ const shown = new WeakMap<WorldState, number>()
 export function createSimulationConfig(seed?: number) {
   const { width, height } = arenaFor(3)
   return {
-    types: { Swarm: swarmType },
+    types: {
+      Swarm: swarmType,
+      // Forge's own audio waits for a click on `window`; servers have none, and ui/sound.ts plays ours.
+      Audio: { create() {} },
+    },
     entities: {
       game: {
         type: "Game",

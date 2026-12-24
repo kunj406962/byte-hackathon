@@ -28,6 +28,8 @@ export interface Session {
   readonly clock: SessionClock | null
   /** Replays only. */
   readonly timeline?: ReplayTimeline
+  /** Moves local time forward; called once per frame by the app loop. */
+  advance?(seconds: number): void
   dispose(): void
 }
 
