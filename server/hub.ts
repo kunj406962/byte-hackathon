@@ -287,7 +287,10 @@ export class Hub {
     const now = performance.now()
     for (const player of this.players.values()) {
       if (player.lostAt === null) continue
-      const keep = player.room?.playing ? KEEP_IN_MATCH_MS : KEEP_IN_LOBBY_MS
+      const { room } = player
+      // A match nobody is watching is not worth simulating for long.
+      const keep =
+        room?.playing && room.attended ? KEEP_IN_MATCH_MS : KEEP_IN_LOBBY_MS
       if (now - player.lostAt < keep) continue
       player.room?.leave(player)
       this.players.delete(player.id)

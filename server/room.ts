@@ -77,8 +77,6 @@ export class Room {
   phase: RoomView["phase"] = "lobby"
   readonly spectators = new Set<Player>()
   seats: Seat[]
-  /** Since when nobody has been connected, for cleanup. */
-  emptySince: number | null = null
   private host: Player | null = null
   private startsAt = 0
   private nextCount = 0
@@ -106,6 +104,10 @@ export class Room {
   private get everyone(): Player[] {
     return [...this.humans, ...this.spectators]
   }
+  /** Whether anyone is connected right now. */
+  get attended() {
+    return this.everyone.some((player) => player.connected)
+  }
   get playing() {
     return this.phase === "playing"
   }
@@ -123,7 +125,6 @@ export class Room {
       this.host ??= player
     }
     player.room = this
-    this.emptySince = null
     if (this.match && this.phase === "playing") this.sendMatch(player)
     this.announce()
     return null
@@ -161,7 +162,6 @@ export class Room {
   }
 
   returned(player: Player) {
-    this.emptySince = null
     if (this.match && this.phase === "playing") {
       if (this.match.covered.delete(player))
         this.control(this.match.colonies.get(player)!, "human")
