@@ -1,8 +1,8 @@
 // Core effect pipeline behind the abilities, driven through the real engine.
-// DNA costs, cooldowns and ACTIVATE_ABILITY routing belong to gameplay and are tested once published.
+// DNA costs, cooldowns and ACTIVATE_ABILITY routing belong to gameplay: see gameplay-abilities.test.ts.
 import { describe, expect, it } from "vitest"
 
-import { POPULATION_LIMIT, TUNING } from "@/core/constants"
+import { limitsFor, TUNING } from "@/core/constants"
 import { phenotype } from "@/core/genetics"
 import { addEffect, triggerMitosis } from "@/core/simulation"
 import type { Effect, SpeciesId, WorldState } from "@/core/types"
@@ -182,10 +182,10 @@ describe("mitosis", () => {
       triggerMitosis(world, "player")
       triggerMitosis(world, "rival-a")
     }
-    expect(world.organisms.length).toBeLessThanOrEqual(POPULATION_LIMIT)
+    expect(world.organisms.length).toBeLessThanOrEqual(limitsFor(3).total)
     expect(
       world.organisms.filter((o) => o.speciesId === "player").length,
-    ).toBeLessThanOrEqual(TUNING.speciesLimit)
+    ).toBeLessThanOrEqual(limitsFor(3).species)
     expect(new Set(world.organisms.map((o) => o.id)).size).toBe(
       world.organisms.length,
     )
