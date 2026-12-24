@@ -21,10 +21,27 @@ export const soloInstead = (text: string) => html`
   </div>
 `
 
-/** Name entry and connection, shared by the lobby and invite links. */
-export function connectForm(ui: Ui, net: NetClient, action: string) {
-  const { status, notice } = net.state
-  const busy = status === "connecting" || status === "reconnecting"
+/** Keeps the name in the field and connects. False when the name still needs an answer. */
+export function connect(ui: Ui, net: NetClient) {
+  const field = document.querySelector<HTMLInputElement>("#player-name")!
+  const name = cleanName(field.value)
+  field.value = name
+  if (!field.reportValidity()) return false
+  ui.services.progress.rename(name)
+  net.connect(name)
+  return true
+}
+
+/** Everything short of being online: who you are, or what is pending and how to stop it. */
+export function connectForm(
+  ui: Ui,
+  net: NetClient,
+  options: { action: string; hint: string; next: string | null },
+) {
+  const { status, notice, me } = net.state
+  const solo = html`<a class="button" href=${href({ page: "play" })}
+    >Play solo instead</a
+  >`
   if (status === "incompatible")
     return html`<div class="notice">
       <p>
@@ -34,29 +51,35 @@ export function connectForm(ui: Ui, net: NetClient, action: string) {
       <button type="button" class="primary" @click=${() => location.reload()}>
         Reload
       </button>
-      <a class="button" href=${href({ page: "play" })}>Play solo instead</a>
+      ${solo}
+    </div>`
+  if (status !== "offline")
+    return html`<div class="queue" role="status" tabindex="-1" data-focus>
+      <h2>
+        ${
+          status === "connecting"
+            ? "Connecting to the match server"
+            : me
+              ? "Connection lost"
+              : "The match server is not answering"
+        }
+      </h2>
+      ${status === "reconnecting" ? html`<p>Trying again until you cancel.</p>` : nothing}
+      ${options.next ? html`<p class="muted">Once connected: ${options.next}.</p>` : nothing}
+      <div class="field-row">
+        <button type="button" @click=${() => net.disconnect()}>Cancel</button>
+        ${solo}
+      </div>
     </div>`
   return html`
     <form
       class="connect"
       @submit=${(event: SubmitEvent) => {
         event.preventDefault()
-        const field = (
-          event.currentTarget as HTMLFormElement
-        ).elements.namedItem("player") as HTMLInputElement
-        const name = cleanName(field.value)
-        if (!name) return field.focus()
-        ui.services.progress.rename(name)
-        net.connect(name)
+        connect(ui, net)
       }}
     >
-      <p class="status-line" role="status">
-        ${
-          busy
-            ? "Connecting to the match server."
-            : (notice ?? "You are not connected to the match server.")
-        }
-      </p>
+      ${notice ? html`<p class="warning" role="alert">${notice}</p>` : nothing}
       <label for="player-name">Name other players see</label>
       <div class="field-row">
         <input
@@ -67,12 +90,10 @@ export function connectForm(ui: Ui, net: NetClient, action: string) {
           autocomplete="nickname"
           .value=${ui.services.progress.profile.name.slice(0, MAX_NAME)}
         />
-        <button type="submit" class="primary" ?disabled=${busy}>
-          ${busy ? "Connecting" : action}
-        </button>
+        <button type="submit">${options.action}</button>
       </div>
       <p class="hint">
-        No account needed.
+        ${options.hint}
         <a href=${href({ page: "play" })}>Play solo instead</a>
       </p>
     </form>
@@ -83,7 +104,7 @@ function queueStatus(net: NetClient, queue: QueueView) {
   const { mode, searching, needed, waitedSeconds, aiOfferIn } = queue
   const offered = aiOfferIn !== null && aiOfferIn <= 0
   return html`
-    <div class="queue" role="status">
+    <div class="queue" role="status" tabindex="-1" data-focus>
       <h3>Searching: ${MODE_TEXT[mode].name.toLowerCase()}</h3>
       <p class="queue-count">
         <strong>${searching}</strong> of ${needed} players, including you
@@ -239,15 +260,114 @@ export function createOnline(ui: Ui): Screen {
   /** The lists are asked for once per visit, as soon as the connection is up. */
   let asked = false
   let code = ""
-  const join = (event: Event) => {
-    event.preventDefault()
-    if (code.length) ui.go({ page: "room", code })
+  /** Pressed before there was a connection; done as soon as there is one. */
+  let pending: { next: string; act: () => void } | null = null
+
+  const start = (net: NetClient, next: string, act: () => void) => () => {
+    if (net.state.status === "online") return act()
+    pending = { next, act }
+    if (!connect(ui, net)) pending = null
   }
+
+  function quickMatch(net: NetClient, online: boolean) {
+    const { queue, ratingsKept } = net.state
+    return html`
+      <section class="quick" aria-labelledby="quick-title">
+        <h2 id="quick-title">Quick match</h2>
+        ${
+          queue
+            ? queueStatus(net, queue)
+            : html`<ul class="modes">
+                ${QUEUES.map((mode) => {
+                  const { name, blurb } = MODE_TEXT[mode]
+                  return html`<li>
+                    <button
+                      type="button"
+                      @click=${start(
+                        net,
+                        `quick match, ${name.toLowerCase()}`,
+                        () => net.enterQueue(mode),
+                      )}
+                    >
+                      <strong>${name}</strong>
+                      <span>${blurb}</span>
+                    </button>
+                  </li>`
+                })}
+              </ul>`
+        }
+        <p class="hint">
+          ${
+            online
+              ? `Duels change your ${ratingWords(ratingsKept).rating.toLowerCase()} and cannot be watched live.`
+              : "Duels are rated and cannot be watched live."
+          }
+        </p>
+        ${strainPicker(ui)}
+      </section>
+    `
+  }
+
+  const withFriends = (net: NetClient) => html`
+    <section class="private" aria-labelledby="private-title">
+      <h2 id="private-title">Play with friends</h2>
+      <form
+        @submit=${(event: Event) => {
+          event.preventDefault()
+          // The room page joins by itself once there is a connection.
+          if (net.state.status === "online" || connect(ui, net))
+            ui.go({ page: "room", code })
+        }}
+      >
+        <label for="room-code">Room code</label>
+        <div class="field-row">
+          <input
+            id="room-code"
+            required
+            maxlength=${CODE_LENGTH}
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            .value=${code}
+            @input=${(event: Event) => {
+              const field = event.currentTarget as HTMLInputElement
+              code = field.value.toUpperCase().replace(/[^A-Z0-9]/g, "")
+              field.value = code
+            }}
+          />
+          <button type="submit">Join with code</button>
+        </div>
+      </form>
+      <div class="field-row">
+        <button
+          type="button"
+          @click=${start(net, "create a private room", () =>
+            net.createRoom(DEFAULT_SETTINGS),
+          )}
+        >
+          Create private room
+        </button>
+        <button
+          type="button"
+          @click=${start(net, "create a public room", () =>
+            net.createRoom({ ...DEFAULT_SETTINGS, isPublic: true }),
+          )}
+        >
+          Create public room
+        </button>
+      </div>
+      <p class="hint">
+        Private rooms open only by code or link. Public rooms are listed for
+        everyone online.
+      </p>
+    </section>
+  `
 
   return {
     title: "Multiplayer",
     enter: () => {
       asked = false
+      pending = null
     },
     view() {
       const { net } = ui.services
@@ -259,19 +379,33 @@ export function createOnline(ui: Ui): Screen {
             "Online play is not available here. Solo matches, challenges and the sandbox all work.",
           ),
         )
-      const { status, me, queue, notice, latencyMs, ratingsKept } = net.state
+      const { status, me, notice, latencyMs, ratingsKept } = net.state
+      const lead = "Play real people: a duel, a free for all or teams."
       if (status !== "online") {
         asked = false
+        if (status === "offline") pending = null
+        const form = connectForm(ui, net, {
+          action: "Go online",
+          hint: "No account needed. Pick a match below, or go online to look at open rooms and the leaderboard first.",
+          next: pending?.next ?? null,
+        })
         return page(
           "online",
           "Multiplayer",
-          connectForm(ui, net, "Go online"),
-          "Play real people: a duel, a free for all or teams.",
+          status === "offline"
+            ? html`${form}
+                <div class="lobby">
+                  ${quickMatch(net, false)} ${withFriends(net)}
+                </div>`
+            : form,
+          lead,
         )
       }
+      // Not during this render: the client may answer synchronously.
+      if (pending) queueMicrotask(pending.act)
+      pending = null
       if (!asked) {
         asked = true
-        // Not during this render: the client may answer synchronously.
         queueMicrotask(() => {
           net.refreshRooms()
           net.refreshLeaders()
@@ -297,77 +431,11 @@ export function createOnline(ui: Ui): Screen {
           </p>
           ${notice ? html`<p class="warning" role="alert">${notice}</p>` : nothing}
           <div class="lobby">
-            <section class="quick" aria-labelledby="quick-title">
-              <h2 id="quick-title">Quick match</h2>
-              ${
-                queue
-                  ? queueStatus(net, queue)
-                  : html`<ul class="modes">
-                      ${QUEUES.map(
-                        (mode) =>
-                          html`<li>
-                            <button
-                              type="button"
-                              @click=${() => net.enterQueue(mode)}
-                            >
-                              <strong>${MODE_TEXT[mode].name}</strong>
-                              <span>${MODE_TEXT[mode].blurb}</span>
-                            </button>
-                          </li>`,
-                      )}
-                    </ul>`
-              }
-              <p class="hint">
-                Duels change your
-                ${ratingWords(ratingsKept).rating.toLowerCase()} and cannot be
-                watched live.
-              </p>
-              ${strainPicker(ui)}
-            </section>
-            <section class="private" aria-labelledby="private-title">
-              <h2 id="private-title">Play with friends</h2>
-              <form @submit=${join}>
-                <label for="room-code">Room code</label>
-                <div class="field-row">
-                  <input
-                    id="room-code"
-                    required
-                    maxlength=${CODE_LENGTH}
-                    autocomplete="off"
-                    autocapitalize="characters"
-                    spellcheck="false"
-                    .value=${code}
-                    @input=${(event: Event) => {
-                      const field = event.currentTarget as HTMLInputElement
-                      code = field.value.toUpperCase().replace(/[^A-Z0-9]/g, "")
-                      field.value = code
-                    }}
-                  />
-                  <button type="submit">Join room</button>
-                </div>
-              </form>
-              <div class="field-row">
-                <button
-                  type="button"
-                  @click=${() => net.createRoom(DEFAULT_SETTINGS)}
-                >
-                  Create private room
-                </button>
-                <button
-                  type="button"
-                  @click=${() => net.createRoom({ ...DEFAULT_SETTINGS, isPublic: true })}
-                >
-                  Create public room
-                </button>
-              </div>
-              <p class="hint">
-                Private rooms open only by code or link. Public rooms are listed
-                here.
-              </p>
-            </section>
-            ${roomList(ui, net)} ${leaderboard(net)}
+            ${quickMatch(net, true)} ${withFriends(net)} ${roomList(ui, net)}
+            ${leaderboard(net)}
           </div>
         `,
+        lead,
       )
     },
   }

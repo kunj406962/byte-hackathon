@@ -7,7 +7,7 @@ import type { WorldState } from "@/core/types"
 import { CHALLENGES, PLAYER_ID, soloConfig } from "@/ui/challenges"
 import { createObserver } from "@/ui/observer"
 import { PRESETS } from "@/ui/parts"
-import { buildReport } from "@/ui/report"
+import { buildReport, findingsFor } from "@/ui/report"
 
 import { fakeNet, onlineSession, playOut, room } from "./fakes"
 import { mount } from "./mount"
@@ -193,6 +193,22 @@ describe("results", () => {
     expect(page.text()).not.toContain("cells to")
     expect(page.text()).toContain("Session rating +12")
     expect(page.text()).toContain("reset when the match server restarts")
+  })
+
+  it("gives advice only for a pattern of losses", () => {
+    const local = createLocalSession(quick(), PLAYER_ID)
+    const world = local.world() as unknown as WorldState
+    const said = (deaths: number, combat: number) => {
+      world.counters[PLAYER_ID]!.deaths = deaths
+      return findingsFor(world, PLAYER_ID, {
+        causes: { combat, starvation: deaths - combat, toxin: 0, hazard: 0 },
+        killers: {},
+        total: deaths,
+      }).find(({ title }) => title === "Losses")!.text
+    }
+    expect(said(2, 2)).toBe("Only 2 cells died.")
+    expect(said(9, 9)).not.toContain("would help")
+    expect(said(20, 18)).toContain("would help")
   })
 
   it("scores a team match by side, not by its two largest colonies", () => {

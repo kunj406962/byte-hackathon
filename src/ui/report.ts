@@ -54,9 +54,14 @@ export interface Report {
   findings: Finding[]
 }
 
-const shareOf = (sample: HistorySample, id: SpeciesId) => {
+const cellsIn = (sample: HistorySample) => {
   let total = 0
   for (const count of Object.values(sample.population)) total += count
+  return total
+}
+
+const shareOf = (sample: HistorySample, id: SpeciesId) => {
+  const total = cellsIn(sample)
   return total ? (sample.population[id] ?? 0) / total : 0
 }
 
@@ -71,8 +76,10 @@ export function turningPoint(
   for (let i = window; i < history.length; i++) {
     const before = shareOf(history[i - window]!, id)
     const after = shareOf(history[i]!, id)
-    if (Math.abs(after - before) <= swing) continue
-    swing = Math.abs(after - before)
+    const change = Math.abs(after - before)
+    if (change <= swing || change * cellsIn(history[i]!) < NOTABLE_CELLS)
+      continue
+    swing = change
     best = {
       from: history[i - window]!.time,
       to: history[i]!.time,
@@ -85,8 +92,10 @@ export function turningPoint(
 
 const BRIEF_SECONDS = 15
 
-/** Smaller branches are noise, not a story. */
-const NOTABLE_BRANCH = 5
+/** Fewer cells than this are noise, not a story. */
+const NOTABLE_CELLS = 5
+/** Advice needs a pattern: this many cells lost the same way. */
+const ADVICE_LOSSES = 10
 
 const leaderOf = (sample: HistorySample) =>
   Object.entries(sample.population).reduce<[SpeciesId | null, number]>(
@@ -110,6 +119,8 @@ function lossFinding(
 ): Finding | null {
   const { deaths, starvations } = world.counters[id]!
   if (deaths === 0) return { title: "Losses", text: "Not one cell was lost." }
+  if (deaths < NOTABLE_CELLS)
+    return { title: "Losses", text: `Only ${plural(deaths, "cell")} died.` }
   if (!losses)
     return {
       title: "Losses",
@@ -131,7 +142,7 @@ function lossFinding(
       killer && main === "combat"
         ? `${world.species[killer[0]]?.name ?? "Wildlife"} killed ${killer[1]}.`
         : "",
-      count / deaths >= 0.4 ? ADVICE[main] : "",
+      count >= ADVICE_LOSSES && count / deaths >= 0.4 ? ADVICE[main] : "",
     ]
       .filter(Boolean)
       .join(" "),
@@ -193,7 +204,7 @@ export function findingsFor(
     title: "Strongest branch",
     text: !branch
       ? "No branch formed: offspring stayed close to the founders."
-      : branch.peak < NOTABLE_BRANCH
+      : branch.peak < NOTABLE_CELLS
         ? `The founders' own line. Branches appeared, but none passed ${plural(branch.peak, "cell")}.`
         : `${branch.name} peaked at ${plural(branch.peak, "cell")}, with ${branch.alive} alive at the end. Against the founders it carried ${geneShift(branch.founder, founder, 3)}.`,
   })

@@ -11,23 +11,27 @@ const NARROW = "(max-width: 800px)"
 export function trackInset(view: BattlefieldView) {
   let watched: Element[] = []
   const observer = new ResizeObserver(() => {
-    const [hud, dock, standings] = watched
+    const hud = watched[0] as HTMLElement | undefined
+    const dock = hud?.querySelector(".dock, .watch-bar")
     if (!hud || !dock) return
-    const bottom = hud.clientHeight - dock.getBoundingClientRect().top + GAP
-    const top =
-      standings && matchMedia(NARROW).matches
-        ? standings.getBoundingClientRect().bottom + GAP
-        : 0
-    ;(hud as HTMLElement).style.setProperty("--under-standings", `${top}px`)
-    view.inset = { top, bottom }
+    const above = matchMedia(NARROW).matches
+      ? [...hud.querySelectorAll(".standings, .tutorial")].map(
+          (bar) => bar.getBoundingClientRect().bottom + GAP,
+        )
+      : []
+    const top = Math.max(0, ...above)
+    hud.style.setProperty("--below-bars", `${top}px`)
+    view.inset = {
+      top,
+      bottom: hud.clientHeight - dock.getBoundingClientRect().top + GAP,
+    }
   })
   return (hud: Element | null) => {
     const parts = hud
       ? [
           hud,
-          hud.querySelector(".dock, .watch-bar"),
-          hud.querySelector(".standings"),
-        ].filter((el) => el !== null)
+          ...hud.querySelectorAll(".dock, .watch-bar, .standings, .tutorial"),
+        ]
       : []
     if (
       parts.length === watched.length &&

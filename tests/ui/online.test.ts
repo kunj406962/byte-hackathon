@@ -28,6 +28,65 @@ describe("multiplayer menu", () => {
     expect(fake.called("connect")).toEqual([["connect", "Ada"]])
   })
 
+  it("does what was pressed as soon as there is a connection, once", async () => {
+    const fake = fakeNet(OFFLINE)
+    const { type, find, text, draw } = mount({ net: fake.net }, "#/online")
+    type("#player-name", "  ")
+    find(".modes button").click()
+    draw()
+    expect(fake.called("connect")).toHaveLength(0)
+    type("#player-name", "Ada")
+    find(".modes button").click()
+    draw()
+    expect(fake.called("connect")).toEqual([["connect", "Ada"]])
+    expect(text()).toContain("Once connected: quick match, duel")
+    expect(fake.called("enterQueue")).toHaveLength(0)
+    for (let i = 0; i < 2; i++) {
+      fake.set(ONLINE)
+      draw()
+      await Promise.resolve()
+      expect(fake.called("enterQueue")).toEqual([["enterQueue", "duel"]])
+      fake.set({ status: "reconnecting" })
+      draw()
+    }
+    expect(text()).toContain("Connection lost")
+  })
+
+  it("says when the server does not answer, and cancelling forgets the request", async () => {
+    const fake = fakeNet(OFFLINE)
+    const { press, type, text, draw, root } = mount(
+      { net: fake.net },
+      "#/online",
+    )
+    type("#player-name", "Ada")
+    press("Create private room")
+    fake.set({ status: "reconnecting" })
+    draw()
+    expect(text()).toContain("The match server is not answering")
+    expect(root.querySelector('main a.button[href="#/play"]')).not.toBeNull()
+    press("Cancel")
+    expect(fake.called("disconnect")).toHaveLength(1)
+    press("Go online")
+    fake.set(ONLINE)
+    draw()
+    await Promise.resolve()
+    expect(fake.called("createRoom")).toHaveLength(0)
+  })
+
+  it("joins by code in one step", async () => {
+    const fake = fakeNet(OFFLINE)
+    const { press, type, text, draw } = mount({ net: fake.net }, "#/online")
+    type("#player-name", "Ada")
+    type("#room-code", "abcde")
+    press("Join with code")
+    expect(location.hash).toBe("#/room/ABCDE")
+    expect(text()).toContain("Once connected: join room ABCDE")
+    fake.set(ONLINE)
+    draw()
+    await Promise.resolve()
+    expect(fake.called("joinRoom")).toEqual([["joinRoom", "ABCDE"]])
+  })
+
   it("shows the server's own queue numbers and offers AI only when it may", () => {
     const fake = fakeNet()
     const { find, draw, press, root } = mount({ net: fake.net }, "#/online")

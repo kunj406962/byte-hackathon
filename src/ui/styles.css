@@ -1328,11 +1328,11 @@ body[data-page="home"] #canvas {
 .connect {
   display: grid;
   gap: 0.5rem;
-  max-width: 30rem;
+  max-width: 34rem;
 }
 
-.connect .status-line {
-  margin-bottom: 0.75rem;
+.connect + .lobby {
+  margin-top: 2.75rem;
 }
 
 .lobby {
@@ -1386,6 +1386,7 @@ body[data-page="home"] #canvas {
   display: grid;
   justify-items: start;
   gap: 0.7rem;
+  max-width: 38rem;
   padding: 1.25rem;
   border: 1px solid var(--line);
   border-radius: 3px;
@@ -3282,13 +3283,6 @@ body[data-page="results"] #canvas {
     bottom: calc(12.4rem + env(safe-area-inset-bottom));
   }
 
-  /* Your colony starts at the bottom, so lessons go to the top. */
-  .hud-banner:has(.tutorial) {
-    top: calc(6.6rem + env(safe-area-inset-top));
-    bottom: auto;
-    width: calc(100vw - 2 * var(--edge));
-  }
-
   .hud:has(.tutorial) .feed {
     display: none;
   }
@@ -3313,14 +3307,14 @@ body[data-page="results"] #canvas {
   /* Above the dish: your colony starts at its lower edge. */
   .offer {
     position: fixed;
-    top: var(--under-standings, 6.3rem);
+    top: var(--below-bars, 6.3rem);
     right: var(--edge);
     left: var(--edge);
     width: auto;
     padding: 0.6rem;
   }
 
-  .hud:has(.offer) .feed {
+  .hud:has(.offer) :is(.feed, .tutorial) {
     display: none;
   }
 

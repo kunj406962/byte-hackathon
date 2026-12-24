@@ -260,7 +260,9 @@ const scenarios = {
   },
 
   async "alone in the queue: real numbers, then an AI offer"() {
-    const solo = await person("Solo")
+    // Straight from the menu: choosing a mode is also what connects.
+    const solo = await visit("Solo", "#/online")
+    await solo.getByLabel("Name other players see").fill("Solo")
     await button(solo, /^Free for all/).click()
     await solo.getByText("Nobody else is searching").waitFor()
     check(

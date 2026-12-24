@@ -91,6 +91,11 @@ export function fakeNet(initial: NetState = ONLINE) {
     (method: string) =>
     (...args: unknown[]) =>
       void calls.push([method, ...args])
+  const tell = () => listeners.forEach((listener) => listener())
+  const set = (patch: Partial<NetState>) => {
+    state = { ...state, ...patch }
+    tell()
+  }
   const net: NetClient = {
     get state() {
       return state
@@ -102,8 +107,15 @@ export function fakeNet(initial: NetState = ONLINE) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    connect: log("connect"),
-    disconnect: log("disconnect"),
+    // These two change the status before they return, as the real client does.
+    connect(name) {
+      log("connect")(name)
+      set({ status: "connecting", notice: null })
+    },
+    disconnect() {
+      log("disconnect")()
+      set({ status: "offline", me: null, room: null, queue: null })
+    },
     refreshRooms: log("refreshRooms"),
     refreshLeaders: log("refreshLeaders"),
     createRoom: log("createRoom"),
@@ -119,15 +131,11 @@ export function fakeNet(initial: NetState = ONLINE) {
     startMatch: log("startMatch"),
     rematch: log("rematch"),
   }
-  const tell = () => listeners.forEach((listener) => listener())
   return {
     net,
     calls,
     called: (method: string) => calls.filter(([name]) => name === method),
-    set(patch: Partial<NetState>) {
-      state = { ...state, ...patch }
-      tell()
-    },
+    set,
     play(next: Session | null) {
       session = next
       tell()

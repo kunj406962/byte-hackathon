@@ -274,6 +274,7 @@ export function createApp(root: HTMLElement, services: AppServices) {
     const screen = screens[route.page]
     const ended = match.live?.end ? " results" : ""
     const key = `${href(route)}${match.live ? ` ${match.live.info.title}${ended}` : ""}`
+    const focused = root.contains(document.activeElement)
     draw(
       html`
         ${screen.view()} ${confirmation ? dialog(confirmation) : nothing}
@@ -298,6 +299,12 @@ export function createApp(root: HTMLElement, services: AppServices) {
         window.scrollTo(0, 0)
         root.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true })
       }
+    }
+    // The control in use can be replaced by its outcome, such as a search that began.
+    if (focused && document.activeElement === document.body && !match.live) {
+      const outcome = root.querySelector<HTMLElement>("[data-focus]")
+      const target = outcome ?? root.querySelector<HTMLElement>("h1")
+      target?.focus({ preventScroll: true })
     }
     const modal = root.querySelector<HTMLDialogElement>("dialog.confirm")
     if (modal && !modal.open) modal.showModal()

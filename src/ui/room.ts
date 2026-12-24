@@ -284,8 +284,14 @@ export function createRoom(ui: Ui, getCode: () => string): Screen {
         return page(
           "room",
           `Room ${code}`,
-          connectForm(ui, net, "Join room"),
-          "You were invited to a match. Pick a name to join.",
+          connectForm(ui, net, {
+            action: "Join room",
+            hint: "No account needed.",
+            next: `join room ${code}`,
+          }),
+          status === "offline"
+            ? "You were invited to a match. Pick a name to join."
+            : undefined,
         )
       if (!room || room.code !== code) {
         if (asked !== code) {

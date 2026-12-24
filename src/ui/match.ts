@@ -486,8 +486,7 @@ export function createMatch(ui: Ui) {
     const net = services.net?.state
     if (session.mode === "online" && net && net.status !== "online")
       return html`<p class="banner bad" role="alert">
-        Connection lost. Reconnecting. After 15 seconds an AI looks after your
-        colony until you are back.
+        Connection lost. Reconnecting. An AI fills in after 15 seconds.
       </p>`
     if (services.view.aiming)
       return html`<p class="banner aim">
@@ -559,6 +558,7 @@ export function createMatch(ui: Ui) {
         })}
         <div class="hud-left">
           ${standings(ui, world, population, followId, id)}
+          ${tutorial ? tutorial.view(!extinct, () => leaveTutorial()) : nothing}
           ${
             world.config.sandbox && !tutorial
               ? sandboxTools(
@@ -570,7 +570,6 @@ export function createMatch(ui: Ui) {
           ${eventFeed(observer.feed)}
         </div>
         <div class="hud-banner">
-          ${tutorial ? tutorial.view(!extinct, () => leaveTutorial()) : nothing}
           ${banner()}
           ${
             extinct && !tutorial
