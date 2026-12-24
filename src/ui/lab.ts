@@ -65,7 +65,7 @@ export function budgetText(genome: Readonly<Genome>): {
       state: "left",
       text: `${plural(GENOME_BUDGET - total, "point")} left. Spend them all to use this strain.`,
     }
-  return { state: "ok", text: `All ${GENOME_BUDGET} points spent.` }
+  return { state: "ok", text: "Every point is spent." }
 }
 
 /** Spreads the missing or surplus points evenly, one at a time, within each gene's limits. */
@@ -375,9 +375,7 @@ export function createLab(ui: Ui): Screen {
         ${
           locked
             ? html`<span class="ability-lock"
-                >Unlocks at level ${ABILITY_LEVELS[ability]}. You are level
-                ${ui.services.progress.level.value}; every finished match earns
-                experience.</span
+                >Unlocks at level ${ABILITY_LEVELS[ability]}</span
               >`
             : nothing
         }
@@ -537,6 +535,16 @@ export function createLab(ui: Ui): Screen {
 
           <section class="lab-abilities" aria-labelledby="abilities-title">
             <h2 id="abilities-title">Abilities</h2>
+            <p class="muted">
+              Pick
+              ${LOADOUT_SIZE}.${
+                ABILITY_IDS.some(
+                  (a) => !ui.services.progress.unlocked.abilities.includes(a),
+                )
+                  ? ` You are level ${ui.services.progress.level.value}. Finished matches earn experience, and levels unlock the rest.`
+                  : ""
+              }
+            </p>
             <ol class="slots" aria-label="Chosen abilities">
               ${Array.from({ length: LOADOUT_SIZE }, (_, slot) => {
                 const ability = loadout[slot]

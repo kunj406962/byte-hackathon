@@ -40,6 +40,8 @@ export interface Report {
   headline: string
   reason: string
   elapsed: number
+  /** Too little happened for graphs or lessons to mean anything. */
+  brief: boolean
   focusId: SpeciesId
   teams: boolean
   rows: ReportRow[]
@@ -78,6 +80,11 @@ export function turningPoint(
   }
   return best
 }
+
+const BRIEF_SECONDS = 15
+
+/** Smaller branches are noise, not a story. */
+const NOTABLE_BRANCH = 5
 
 const leaderOf = (sample: HistorySample) =>
   Object.entries(sample.population).reduce<[SpeciesId | null, number]>(
@@ -133,6 +140,7 @@ export function findingsFor(
   world: WorldSnapshot,
   id: SpeciesId,
   losses: Losses | null,
+  own = true,
 ): Finding[] {
   const { history } = world
   const findings: (Finding | null)[] = []
@@ -155,7 +163,7 @@ export function findingsFor(
         : ""
     findings.push({
       title: "Turning point",
-      text: `From ${clock(turn.from)} to ${clock(turn.to)} this colony went from ${percent(turn.before)} to ${percent(turn.after)} of the dish.${note}`,
+      text: `From ${clock(turn.from)} to ${clock(turn.to)} ${own ? "your colony" : world.species[id]!.name} went from ${percent(turn.before)} to ${percent(turn.after)} of the dish.${note}`,
     })
   }
   const leaders = history.map((s) => leaderOf(s as HistorySample))
@@ -181,9 +189,11 @@ export function findingsFor(
   const { founder } = mine[0]!
   findings.push({
     title: "Strongest branch",
-    text: branch
-      ? `${branch.name} peaked at ${plural(branch.peak, "cell")}, with ${branch.alive} alive at the end. Against the founders it carried ${geneShift(branch.founder, founder, 3)}.`
-      : "No branch formed: offspring stayed close to the founders.",
+    text: !branch
+      ? "No branch formed: offspring stayed close to the founders."
+      : branch.peak < NOTABLE_BRANCH
+        ? `The founders' own line. Branches appeared, but none passed ${plural(branch.peak, "cell")}.`
+        : `${branch.name} peaked at ${plural(branch.peak, "cell")}, with ${branch.alive} alive at the end. Against the founders it carried ${geneShift(branch.founder, founder, 3)}.`,
   })
   const found = world.discoveries[id] ?? []
   if (found.length)
@@ -219,6 +229,11 @@ export function buildReport(
           ? "win"
           : "loss"
   const [first] = winners
+  const quitters = world.config.colonies
+    .map(({ id }) => id)
+    .filter((id) => !winners.includes(id))
+  const elapsed = world.match.elapsedSeconds
+  const brief = elapsed < BRIEF_SECONDS
   const stats = speciesStats(world)
   const headline =
     winners.length === 0
@@ -258,10 +273,15 @@ export function buildReport(
     outcome,
     headline,
     reason:
-      result.reason === "elimination"
-        ? "Every rival died out."
-        : "Most living cells when time ran out.",
-    elapsed: world.match.elapsedSeconds,
+      result.reason === "forfeit"
+        ? quitters.includes(viewerId ?? "")
+          ? "You were away too long, which forfeits a rated duel."
+          : `${quitters.map((id) => world.species[id]!.name).join(" and ")} left the match.`
+        : result.reason === "elimination"
+          ? "Only one side was left alive."
+          : "Most living cells when time ran out.",
+    elapsed,
+    brief,
     focusId,
     teams,
     rows,
@@ -269,6 +289,13 @@ export function buildReport(
     clades: structuredClone(world.clades) as Clade[],
     founder: { ...world.species[focusId]!.genome },
     mean: stats[focusId]!.count ? stats[focusId]!.genome : null,
-    findings: findingsFor(world, focusId, observer.losses(world, focusId)),
+    findings: brief
+      ? []
+      : findingsFor(
+          world,
+          focusId,
+          observer.losses(world, focusId),
+          focusId === viewerId,
+        ),
   }
 }

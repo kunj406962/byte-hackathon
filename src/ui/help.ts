@@ -48,12 +48,12 @@ export const createHelp = (ui: Ui): Screen => ({
                 <dd>Call your colony to that spot</dd>
               </div>
               <div>
-                <dt>Right-click</dt>
+                <dt>Right-click or press and hold</dt>
                 <dd>Drive your colony away from it</dd>
               </div>
               <div>
-                <dt>Click a cell</dt>
-                <dd>Read its genes and ancestors</dd>
+                <dt>Magnifier, or Alt+click</dt>
+                <dd>Read a cell's genes and ancestors</dd>
               </div>
               <div>
                 <dt>
@@ -75,7 +75,10 @@ export const createHelp = (ui: Ui): Screen => ({
                 <dt>
                   ${key(keys.zoomIn)} ${key(keys.zoomOut)} ${key(keys.recenter)}
                 </dt>
-                <dd>Zoom in, out, and show the whole dish</dd>
+                <dd>
+                  Zoom in, out, and show the whole dish. The wheel or a pinch
+                  works too, and the arrow keys move the view
+                </dd>
               </div>
               <div>
                 <dt>${key(keys.pause)}</dt>

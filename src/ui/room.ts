@@ -20,7 +20,7 @@ import { connectForm, soloInstead } from "./online"
 import { choice, lineColor, page, strainPicker } from "./parts"
 import { href } from "./routes"
 import { DURATIONS } from "./setup"
-import { DIFFICULTY_TEXT, MODE_TEXT, plural } from "./text"
+import { DIFFICULTY_TEXT, MODE_TEXT, plural, ratingWords } from "./text"
 
 const MODES: MatchMode[] = ["custom", "duel", "ffa", "teams"]
 
@@ -97,6 +97,7 @@ export function createRoom(ui: Ui, getCode: () => string): Screen {
     const teams = room.settings.mode === "teams"
     const mine = isHuman(seat) && seat.playerId === net.state.me?.playerId
     const taken = seat.kind === "human" || seat.kind === "ai"
+    const words = ratingWords(net.state.ratingsKept)
     return html`<li
       class="seat"
       data-kind=${seat.kind}
@@ -121,7 +122,7 @@ export function createRoom(ui: Ui, getCode: () => string): Screen {
           seat.kind === "ai"
             ? `${DIFFICULTY_TEXT[seat.difficulty]} AI. ${PERSONALITY_PROFILES[seat.personality].blurb}`
             : isHuman(seat) && seat.rating !== null
-              ? `Rated ${seat.rating}`
+              ? `${words.rating} ${seat.rating}`
               : ""
         }
       </span>
@@ -277,7 +278,8 @@ export function createRoom(ui: Ui, getCode: () => string): Screen {
             "This invite needs online play, which is not available here.",
           ),
         )
-      const { status, room, me, notice } = net.state
+      const { status, room, me, notice, ratingsKept } = net.state
+      const words = ratingWords(ratingsKept)
       if (status !== "online" && !room)
         return page(
           "room",
@@ -338,7 +340,11 @@ export function createRoom(ui: Ui, getCode: () => string): Screen {
                     ? `${plural(room.spectators, "person is", "people are")} watching.`
                     : "Nobody is watching."
                 }
-                ${room.ranked ? "This match is rated." : ""}
+                ${
+                  room.ranked
+                    ? `This duel changes your ${words.rating.toLowerCase()}. ${words.note}`
+                    : ""
+                }
               </p>
               <div class="invite">
                 <label for="invite">Invite link</label>

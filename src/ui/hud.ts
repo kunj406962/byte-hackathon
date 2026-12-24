@@ -180,7 +180,9 @@ export function standings(
       <i class="swatch" aria-hidden="true"></i>
       <span class="who"
         ><span>${c.name}</span>${
-          c.id === viewerId ? html`<span class="tag">You</span>` : nothing
+          c.id === viewerId && c.name !== "You"
+            ? html`<span class="tag">You</span>`
+            : nothing
         }</span
       >
       <strong>${count}</strong>
@@ -510,6 +512,8 @@ export function minimap(
     cursor: Point | null
     commands: boolean
     aiming: AbilityId | null
+    inspecting: boolean
+    onInspect: () => void
     onLook: (at: Point) => void
     onKey: (event: KeyboardEvent) => void
   },
@@ -553,6 +557,16 @@ export function minimap(
         }
       </div>
       <div class="map-zoom" role="group" aria-label="View">
+        <button
+          type="button"
+          class="inspect"
+          aria-label="Read a cell"
+          title="Read a cell (Alt+click)"
+          aria-pressed=${options.inspecting ? "true" : "false"}
+          @click=${options.onInspect}
+        >
+          ${icon("inspect")}
+        </button>
         <button
           type="button"
           aria-label="Zoom in"

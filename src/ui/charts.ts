@@ -85,7 +85,8 @@ export function lineChart(options: {
   return html`
     <figure class="chart" style="--chart-h:${HEIGHT}px">
       <figcaption>
-        <span>${title}</span><span class="chart-readout">${unit}</span>
+        <span>${title}</span
+        ><span class="chart-readout" .textContent=${unit}></span>
       </figcaption>
       ${
         direct

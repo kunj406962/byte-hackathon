@@ -36,6 +36,7 @@ const PATHS = {
   minus: "M5 12h14",
   centre:
     "M12 6.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11ZM12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4",
+  inspect: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13ZM15.2 15.2L20.5 20.5",
   back: "M14.5 5.5L8 12l6.5 6.5",
 } satisfies Record<AbilityId, string> & Record<string, string>
 

@@ -14,7 +14,14 @@ import type { Screen, Ui } from "./context"
 import { icon } from "./icons"
 import { page, portrait } from "./parts"
 import { href } from "./routes"
-import { clock, GENE_TEXT, MODE_TEXT, plural, signed } from "./text"
+import {
+  clock,
+  GENE_TEXT,
+  MODE_TEXT,
+  plural,
+  ratingWords,
+  signed,
+} from "./text"
 
 const OUTCOME = { win: "Won", loss: "Lost", draw: "Drew" } as const
 
@@ -25,7 +32,7 @@ const modeName = (mode: MatchRecord["mode"]) =>
       ? "Sandbox"
       : MODE_TEXT[mode].name
 
-function historyRow(record: MatchRecord) {
+function historyRow(record: MatchRecord, rating: string) {
   const mine = record.colonies.find((c) => c.id === record.viewerId)
   const best = Math.max(
     ...record.colonies
@@ -46,7 +53,7 @@ function historyRow(record: MatchRecord) {
       ${record.stats.generation}${
         record.ratingChange === null
           ? ""
-          : `, rating ${signed(record.ratingChange)}`
+          : `, ${rating.toLowerCase()} ${signed(record.ratingChange)}`
       }</span
     >
     <time datetime=${record.playedAt}
@@ -68,6 +75,7 @@ export function createProfile(ui: Ui): Screen {
     view() {
       const { progress } = ui.services
       const { profile, level, history, unlocked } = progress
+      const words = ratingWords(ui.services.net?.state.ratingsKept ?? false)
       const played = profile.wins + profile.losses + profile.draws
       return page(
         "profile",
@@ -228,8 +236,14 @@ export function createProfile(ui: Ui): Screen {
               ${
                 history.length
                   ? html`<ol class="history">
-                      ${history.map(historyRow)}
-                    </ol>`
+                        ${history.map((record) => historyRow(record, words.rating))}
+                      </ol>
+                      ${
+                        words.note &&
+                        history.some((record) => record.ratingChange !== null)
+                          ? html`<p class="hint">${words.note}</p>`
+                          : nothing
+                      }`
                   : html`<p class="empty">
                       Finished matches are listed here with their numbers.
                     </p>`

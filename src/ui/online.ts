@@ -9,7 +9,7 @@ import { cleanName, DEFAULT_SETTINGS, MAX_NAME, QUEUES } from "@/net/protocol"
 import type { Screen, Ui } from "./context"
 import { page, strainPicker } from "./parts"
 import { href } from "./routes"
-import { clock, MODE_TEXT, plural } from "./text"
+import { clock, MODE_TEXT, plural, ratingWords } from "./text"
 
 const CODE_LENGTH = 5
 
@@ -167,10 +167,11 @@ const roomList = (ui: Ui, net: NetClient) => {
 
 function leaderboard(net: NetClient) {
   const { leaders, ratingsKept, queue } = net.state
+  const words = ratingWords(ratingsKept)
   return html`
     <section class="leaders" aria-labelledby="leaders-title">
       <header>
-        <h2 id="leaders-title">Leaderboard</h2>
+        <h2 id="leaders-title">${words.board}</h2>
         <button
           type="button"
           class="quiet"
@@ -180,8 +181,7 @@ function leaderboard(net: NetClient) {
         </button>
       </header>
       <p class="hint">
-        Rated duels
-        only.${ratingsKept ? "" : " Ratings last until the server restarts."}
+        ${ratingsKept ? "Rated duels only." : `Rated duels only. ${words.note}`}
       </p>
       ${
         leaders === null
@@ -209,7 +209,7 @@ function leaderboard(net: NetClient) {
                     <tr>
                       <th scope="col">Rank</th>
                       <th scope="col">Player</th>
-                      <th scope="col">Rating</th>
+                      <th scope="col">${words.rating}</th>
                       <th scope="col">Won</th>
                       <th scope="col">Lost</th>
                       <th scope="col">Drawn</th>
@@ -259,7 +259,7 @@ export function createOnline(ui: Ui): Screen {
             "Online play is not available here. Solo matches, challenges and the sandbox all work.",
           ),
         )
-      const { status, me, queue, notice, latencyMs } = net.state
+      const { status, me, queue, notice, latencyMs, ratingsKept } = net.state
       if (status !== "online") {
         asked = false
         return page(
@@ -283,7 +283,9 @@ export function createOnline(ui: Ui): Screen {
         html`
           <p class="status-line">
             Online as <strong>${me?.name ?? ""}</strong>${
-              me?.rating ? `, rated ${me.rating}` : ""
+              me?.rating
+                ? `, ${ratingWords(ratingsKept).rating.toLowerCase()} ${me.rating}`
+                : ""
             }${latencyMs === null ? "" : `, ${Math.round(latencyMs)} ms`}.
             <button
               type="button"
@@ -315,7 +317,11 @@ export function createOnline(ui: Ui): Screen {
                       )}
                     </ul>`
               }
-              <p class="hint">Duels are rated and cannot be watched live.</p>
+              <p class="hint">
+                Duels change your
+                ${ratingWords(ratingsKept).rating.toLowerCase()} and cannot be
+                watched live.
+              </p>
               ${strainPicker(ui)}
             </section>
             <section class="private" aria-labelledby="private-title">
