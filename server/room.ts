@@ -506,7 +506,7 @@ export class Room {
   private broadcast(match: Match, world: WorldState) {
     const delta = match.encoder.delta(world)
     let full: Uint8Array | null = null
-    const keyframe = () => (full ??= FrameEncoder.keyframe(world))
+    const keyframe = () => (full ??= match.encoder.keyframe(world))
     for (const player of this.everyone) {
       const id = match.colonies.get(player)
       if (id) {
