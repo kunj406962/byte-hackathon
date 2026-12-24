@@ -17,6 +17,7 @@ import type {
 import { countPopulation } from "@/core/world"
 import { ABILITIES, DIRECTED_EVOLUTION } from "@/gameplay/tuning"
 import { getGameplayView } from "@/gameplay/view"
+import type { OnlineSession } from "@/net/client"
 
 import type { MatchInfo, Screen, Ui } from "./context"
 import { evolutionPanel } from "./evolution"
@@ -52,9 +53,9 @@ interface Live {
   tutorial: ReturnType<typeof createTutorial> | null
   followId: SpeciesId
   population: Population
-  ratingBefore: number | null
   drawer: SpeciesId | null
-  tool: SandboxTool | null
+  /** Takes the next press on the dish: a sandbox tool, or reading a cell. */
+  tool: SandboxTool | "inspect" | null
   cursor: Point | null
   hint: { text: string; until: number } | null
   lastDna: number | null
@@ -97,7 +98,6 @@ export function createMatch(ui: Ui) {
       tutorial: info.mode === "tutorial" ? createTutorial(ui) : null,
       followId: session.viewerId ?? world.config.colonies[0]!.id,
       population: countPopulation(world),
-      ratingBefore: services.net?.state.me?.rating ?? null,
       drawer: null,
       tool: null,
       cursor: null,
@@ -249,6 +249,17 @@ export function createMatch(ui: Ui) {
     ui.refresh()
   }
 
+  function useTool(event: PointerEvent) {
+    const position = services.battlefield.toWorld(event.clientX, event.clientY)
+    if (!position || !live?.tool) return
+    if (live.tool !== "inspect")
+      return void send({ type: "SANDBOX_TOOL", tool: live.tool, position })
+    const cell = services.battlefield.pick(position.x, position.y)
+    if (!cell) return hint("No cell there. Try closer to one")
+    live.tool = null
+    onSelect(cell)
+  }
+
   /** Keyboard play: a marker on the minimap stands in for the pointer. */
   function onMapKey(event: KeyboardEvent) {
     if (!live) return
@@ -327,11 +338,9 @@ export function createMatch(ui: Ui) {
   function finish(world: WorldSnapshot) {
     const { session, info, followId, observer } = live!
     const viewerId = viewer()
-    const me = services.net?.state.me
-    const change =
-      info.ranked && live!.ratingBefore !== null && me?.rating != null
-        ? Math.round(me.rating - live!.ratingBefore)
-        : null
+    const change = info.ranked
+      ? ((session as Partial<OnlineSession>).ratingChange ?? null)
+      : null
     const challengeMet =
       info.challenge && viewerId ? info.challenge.met(world, viewerId) : null
     const recording =
@@ -457,6 +466,13 @@ export function createMatch(ui: Ui) {
     return true
   }
 
+  function toggleInspect() {
+    if (!live) return
+    live.tool = live.tool === "inspect" ? null : "inspect"
+    services.view.aiming = null
+    ui.refresh()
+  }
+
   function banner() {
     const { session } = live!
     const net = services.net?.state
@@ -472,6 +488,13 @@ export function createMatch(ui: Ui) {
           ${ABILITY_TEXT[services.view.aiming].name}.</span
         >
         <button type="button" class="quiet" @click=${onAimEnd}>
+          Cancel (Esc)
+        </button>
+      </p>`
+    if (live!.tool === "inspect" && !live!.hint)
+      return html`<p class="banner aim">
+        <span>Pick a cell to read its genes and ancestors.</span>
+        <button type="button" class="quiet" @click=${toggleInspect}>
           Cancel (Esc)
         </button>
       </p>`
@@ -510,17 +533,7 @@ export function createMatch(ui: Ui) {
         <h1 class="sr-only" tabindex="-1">${info.title}</h1>
         ${
           live!.tool
-            ? html`<div
-                class="tool-layer"
-                @pointerdown=${(event: PointerEvent) => {
-                  const position = services.battlefield.toWorld(
-                    event.clientX,
-                    event.clientY,
-                  )
-                  if (position && live?.tool)
-                    send({ type: "SANDBOX_TOOL", tool: live.tool, position })
-                }}
-              ></div>`
+            ? html`<div class="tool-layer" @pointerdown=${useTool}></div>`
             : nothing
         }
         ${topBar(ui, {
@@ -540,7 +553,10 @@ export function createMatch(ui: Ui) {
           ${standings(ui, world, population, followId, id)}
           ${
             world.config.sandbox && !tutorial
-              ? sandboxTools(live!.tool, onTool)
+              ? sandboxTools(
+                  live!.tool === "inspect" ? null : live!.tool,
+                  onTool,
+                )
               : nothing
           }
           ${eventFeed(observer.feed)}
@@ -575,6 +591,8 @@ export function createMatch(ui: Ui) {
             cursor: live!.cursor,
             commands: id !== null,
             aiming,
+            inspecting: live!.tool === "inspect",
+            onInspect: toggleInspect,
             onLook: ({ x, y }) => services.battlefield.lookAt(x, y),
             onKey: onMapKey,
           })}
@@ -653,7 +671,11 @@ export function createMatch(ui: Ui) {
             : null
     return resultsView(
       ui,
-      { ...end!, info },
+      {
+        ...end!,
+        info,
+        ratingsKept: net?.state.ratingsKept ?? false,
+      },
       {
         again,
         exitLabel: online ? "Leave room" : "Back to setup",

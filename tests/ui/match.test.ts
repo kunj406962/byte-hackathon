@@ -139,7 +139,59 @@ describe("commands", () => {
   })
 })
 
+describe("the dish", () => {
+  it("is fitted between the bars during a match and gets the whole screen back", () => {
+    const { services, session, draw, press } = play()
+    expect(services.view.inset?.bottom).toBeGreaterThan(0)
+    playOut(session)
+    draw()
+    draw()
+    expect(services.view.inset).toBeUndefined()
+    press("Back to setup")
+    expect(services.view.inset).toBeUndefined()
+  })
+
+  it("reads a cell with the magnifier, without sending a command", () => {
+    const { session, draw, press, find, services, sent, text } = play()
+    const cell = session.world().organisms[0]!.id
+    services.battlefield.pick = () => cell
+    press("Read a cell")
+    expect(text()).toContain("Pick a cell to read")
+    find(".tool-layer").dispatchEvent(
+      new MouseEvent("pointerdown", { clientX: 5, clientY: 5, bubbles: true }),
+    )
+    draw()
+    expect(services.view.selectedId).toBe(cell)
+    expect(find(".inspector").textContent).toContain("Lineage")
+    expect(sent).toEqual([])
+  })
+})
+
 describe("results", () => {
+  it("tells a forfeit as it was and draws no lessons from a few seconds", () => {
+    const local = createLocalSession(quick(), PLAYER_ID)
+    local.advance!(0.5)
+    const { session } = onlineSession(local)
+    const fake = fakeNet()
+    const page = mount({ net: fake.net }, "#/online")
+    fake.set({ room: room({ ranked: true, phase: "playing" }) })
+    fake.play(Object.assign(session, { ratingChange: 12 }))
+    page.draw()
+    const world = local.world() as unknown as WorldState
+    world.match = {
+      ...world.match,
+      phase: "finished",
+      result: { reason: "forfeit", winnerIds: [PLAYER_ID], population: {} },
+    } as WorldState["match"]
+    page.draw()
+    const rival = world.config.colonies[1]!.name
+    expect(page.text()).toContain(`${rival} left the match.`)
+    expect(page.text()).not.toMatch(/died out|Never led|What decided it/)
+    expect(page.text()).toContain("too short to say")
+    expect(page.text()).toContain("Session rating +12")
+    expect(page.text()).toContain("reset when the match server restarts")
+  })
+
   it("records a finished match exactly once", () => {
     const page = play()
     const record = vi.spyOn(page.services.progress, "recordMatch")

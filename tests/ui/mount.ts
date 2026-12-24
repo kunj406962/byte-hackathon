@@ -15,6 +15,16 @@ Object.assign(HTMLDialogElement.prototype, {
   },
 })
 window.scrollTo = () => {}
+window.matchMedia ??= () => ({ matches: false }) as MediaQueryList
+// Reports once, which is what a browser does for an element that keeps its size.
+window.ResizeObserver ??= class {
+  constructor(private report: () => void) {}
+  observe() {
+    this.report()
+  }
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver
 
 let clock = 0
 

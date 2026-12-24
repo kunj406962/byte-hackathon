@@ -211,6 +211,16 @@ export function clock(seconds: number) {
 }
 
 /** A true minus sign, so gains and losses line up. */
+/** Ratings the server holds only in memory must never pass for a lasting ranking. */
+export const ratingWords = (kept: boolean) =>
+  kept
+    ? { rating: "Rating", board: "Ranked leaderboard", note: "" }
+    : {
+        rating: "Session rating",
+        board: "Session leaderboard",
+        note: "Session ratings reset when the match server restarts.",
+      }
+
 export const signed = (n: number) =>
   n > 0 ? `+${n}` : n < 0 ? `\u2212${Math.abs(n)}` : "0"
 

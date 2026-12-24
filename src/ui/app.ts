@@ -10,6 +10,7 @@ import { PLAYER_ID } from "./challenges"
 import type { Confirmation, Screen, Strain, Ui } from "./context"
 import { createHelp } from "./help"
 import { createHome } from "./home"
+import { trackInset } from "./inset"
 import { createLab } from "./lab"
 import { createMatch } from "./match"
 import { createOnline } from "./online"
@@ -96,6 +97,7 @@ export function createApp(root: HTMLElement, services: AppServices) {
   }
 
   const match = createMatch(ui)
+  const fitDish = trackInset(view)
   const home = createHome(ui)
   const replay: Screen = {
     title: "Replay",
@@ -294,7 +296,9 @@ export function createApp(root: HTMLElement, services: AppServices) {
     }
     const modal = root.querySelector<HTMLDialogElement>("dialog.confirm")
     if (modal && !modal.open) modal.showModal()
-    if (match.live && !match.live.end) {
+    const playing = match.live !== null && !match.live.end
+    fitDish(playing ? root.querySelector(".hud") : null)
+    if (playing) {
       const map = root.querySelector<HTMLCanvasElement>(".minimap canvas")
       if (map) services.battlefield.drawMinimap(map)
     }

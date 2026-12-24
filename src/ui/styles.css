@@ -2404,6 +2404,11 @@ tr.mine th {
   margin-top: auto;
 }
 
+.map-zoom [aria-pressed="true"] {
+  border-color: var(--life);
+  background: rgb(16 58 54 / 0.95);
+}
+
 .minimap {
   position: relative;
   order: 2;
@@ -2943,6 +2948,38 @@ body[data-page="results"] #canvas {
   }
 }
 
+/* Room for one row a button: icon beside its name keeps the dock low and the dish large. */
+@media (min-width: 1300px) {
+  .dock {
+    grid-template-columns: auto 43.5rem;
+    bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  }
+
+  .stances button {
+    min-height: 1.75rem;
+  }
+
+  .ability {
+    grid-template-columns: auto 1fr;
+    justify-items: start;
+    gap: 0 0.55rem;
+    min-height: 3rem;
+    padding: 0.3rem 0.6rem;
+  }
+
+  .ability .icon {
+    grid-row: span 2;
+  }
+
+  .ability kbd {
+    top: auto;
+    right: 7px;
+    bottom: 5px;
+    left: auto;
+    min-width: 0;
+  }
+}
+
 /* ---------- small screens ---------- */
 
 @media (max-width: 800px) {
@@ -3227,7 +3264,7 @@ body[data-page="results"] #canvas {
     bottom: calc(10.8rem + env(safe-area-inset-bottom));
     left: var(--edge);
     justify-items: start;
-    width: calc(100vw - 2 * var(--edge) - 5.6rem);
+    width: calc(100vw - 2 * var(--edge) - 8.4rem);
     transform: none;
   }
 
@@ -3268,12 +3305,22 @@ body[data-page="results"] #canvas {
     height: 5rem;
   }
 
-  .map-zoom {
+  .map-zoom button:not(.inspect) {
     display: none;
   }
 
+  /* Above the dish: your colony starts at its lower edge. */
   .offer {
+    position: fixed;
+    top: calc(6.3rem + env(safe-area-inset-top));
+    right: var(--edge);
+    left: var(--edge);
+    width: auto;
     padding: 0.6rem;
+  }
+
+  .hud:has(.offer) .feed {
+    display: none;
   }
 
   .offer ol {
@@ -3302,11 +3349,6 @@ body[data-page="results"] #canvas {
 
   .inspector {
     max-height: 38vh;
-  }
-
-  /* A mutation offer runs out; reading a cell can wait. */
-  .hud-right:has(.offer) .inspector {
-    display: none;
   }
 
   .dock {

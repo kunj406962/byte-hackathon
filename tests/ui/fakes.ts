@@ -186,7 +186,7 @@ export function fakeServices(patch: Partial<AppServices> = {}): AppServices {
       selectedId: null,
       aiming: null,
     },
-    battlefield: fakeBattlefield,
+    battlefield: { ...fakeBattlefield },
     portrait: () => {},
     createLocal: createLocalSession,
     openReplay: createReplaySession,

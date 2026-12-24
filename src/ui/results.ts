@@ -13,7 +13,7 @@ import { icon } from "./icons"
 import { lineColor, swatch } from "./parts"
 import type { Report } from "./report"
 import { href } from "./routes"
-import { ABILITY_TEXT, clock, signed } from "./text"
+import { ABILITY_TEXT, clock, ratingWords, signed } from "./text"
 
 export interface ResultsState {
   report: Report
@@ -25,6 +25,7 @@ export interface ResultsState {
     levelUp: boolean
   } | null
   ratingChange: number | null
+  ratingsKept: boolean
   replay: "none" | "ready" | "saving" | "saved" | "failed"
 }
 
@@ -77,6 +78,7 @@ function table(history: readonly HistorySample[], rows: Report["rows"]) {
 export function resultsView(ui: Ui, state: ResultsState, act: ResultsActions) {
   const { report, info, reward, replay } = state
   const { level } = ui.services.progress
+  const words = ratingWords(state.ratingsKept)
   const opened = ABILITY_IDS.filter((id) => ABILITY_LEVELS[id] === level.value)
   const focus = report.rows.find((row) => row.id === report.focusId)!
   const second = report.rows.find((row) => row.id !== report.rows[0]!.id)
@@ -163,7 +165,7 @@ export function resultsView(ui: Ui, state: ResultsState, act: ResultsActions) {
                 <p>
                   +${reward.experience} experience. ${level.into} of
                   ${level.needed} toward level ${level.value + 1}.
-                  ${state.ratingChange === null ? "" : `Rating ${signed(state.ratingChange)}.`}
+                  ${state.ratingChange === null ? "" : `${words.rating} ${signed(state.ratingChange)}. ${words.note}`}
                 </p>
                 ${
                   reward.levelUp && opened.length
@@ -243,48 +245,56 @@ export function resultsView(ui: Ui, state: ResultsState, act: ResultsActions) {
         </div>
       </section>
 
-      <section class="analysis" aria-labelledby="analysis-title">
-        <h2 id="analysis-title">
-          ${focus.mine ? "What decided it" : `How ${focus.name} fared`}
-        </h2>
-        <dl>
-          ${report.findings.map(
-            (finding) =>
-              html`<div>
-                <dt>${finding.title}</dt>
-                <dd>${finding.text}</dd>
-              </div>`,
-          )}
-        </dl>
-      </section>
+      ${
+        report.brief
+          ? html`<p class="empty">
+              The match lasted ${clock(report.elapsed)}, too short to say what
+              would have decided it.
+            </p>`
+          : html`<section class="analysis" aria-labelledby="analysis-title">
+                <h2 id="analysis-title">
+                  ${focus.mine ? "What decided it" : `How ${focus.name} fared`}
+                </h2>
+                <dl>
+                  ${report.findings.map(
+                    (finding) =>
+                      html`<div>
+                        <dt>${finding.title}</dt>
+                        <dd>${finding.text}</dd>
+                      </div>`,
+                  )}
+                </dl>
+              </section>
 
-      <section class="graphs" aria-label="Graphs">
-        ${populationChart(ui, report.history, report.rows, report.focusId)}
-        ${dnaChart(ui, report.history, report.rows, report.focusId)}
-        ${table(report.history, report.rows)}
-      </section>
+              <section class="graphs" aria-label="Graphs">
+                ${populationChart(ui, report.history, report.rows, report.focusId)}
+                ${dnaChart(ui, report.history, report.rows, report.focusId)}
+                ${table(report.history, report.rows)}
+              </section>
 
-      <section class="lines" aria-labelledby="lines-title">
-        <h2 id="lines-title">
-          ${focus.mine ? "Your branches" : `Branches of ${focus.name}`}
-        </h2>
-        ${cladeTree(
-          report.clades,
-          report.focusId,
-          report.elapsed / TUNING.tick,
-          lineColor(ui, focus.color),
-        )}
-      </section>
-      <section class="lines" aria-labelledby="drift-title">
-        <h2 id="drift-title">Survivors against the founders</h2>
-        ${
-          report.mean
-            ? geneRows(report.mean, report.founder, "Average genome")
-            : html`<p class="empty">
-                Nobody survived to compare. Try more metabolism or resilience.
-              </p>`
-        }
-      </section>
+              <section class="lines" aria-labelledby="lines-title">
+                <h2 id="lines-title">
+                  ${focus.mine ? "Your branches" : `Branches of ${focus.name}`}
+                </h2>
+                ${cladeTree(
+                  report.clades,
+                  report.focusId,
+                  report.elapsed / TUNING.tick,
+                  lineColor(ui, focus.color),
+                )}
+              </section>
+              <section class="lines" aria-labelledby="drift-title">
+                <h2 id="drift-title">Survivors against the founders</h2>
+                ${
+                  report.mean
+                    ? geneRows(report.mean, report.founder, "Average genome")
+                    : html`<p class="empty">
+                        Nobody survived to compare. Try more metabolism or
+                        resilience.
+                      </p>`
+                }
+              </section>`
+      }
     </main>
   `
 }

@@ -62,7 +62,7 @@ export const STEPS: readonly Step[] = [
   {
     title: "Look closer",
     text: () =>
-      `${click()} one of your cells to read its genes, its ancestors and what it is doing.`,
+      `Press the magnifier beside the minimap, then ${click().toLowerCase()} one of your cells. You see its genes, its ancestors and what it is doing.`,
     done: (_, ui) => ui.services.view.selectedId !== null,
   },
   {

@@ -56,7 +56,8 @@ describe("multiplayer menu", () => {
     fake.set({ leaders: [] })
     draw()
     expect(text()).toContain("Nobody has finished a rated duel yet")
-    expect(text()).toContain("Ratings last until the server restarts")
+    expect(text()).toContain("Session leaderboard")
+    expect(text()).toContain("Session ratings reset when")
     press("Search for a duel")
     expect(fake.called("enterQueue")).toEqual([["enterQueue", "duel"]])
     fake.set({
@@ -67,7 +68,8 @@ describe("multiplayer menu", () => {
     })
     draw()
     expect(text()).toContain("<b>Eve</b>")
-    expect(text()).not.toContain("Ratings last until")
+    expect(text()).toContain("Ranked leaderboard")
+    expect(text()).not.toMatch(/session rating/i)
   })
 })
 
@@ -79,6 +81,19 @@ describe("room lobby", () => {
     draw()
     expect(location.hash).toBe("#/room/ABCDE")
     expect(fake.called("setSetup")).toHaveLength(1)
+  })
+
+  it("labels ratings as temporary unless the server keeps them", () => {
+    const seats = room().seats.map((seat) =>
+      seat.kind === "human" ? { ...seat, rating: 1040 } : seat,
+    )
+    const fake = fakeNet({ ...ONLINE, room: room({ seats, ranked: true }) })
+    const { text, draw } = mount({ net: fake.net }, "#/room/ABCDE")
+    expect(text()).toContain("Session rating 1040")
+    fake.set({ ratingsKept: true })
+    draw()
+    expect(text()).toContain("Rating 1040")
+    expect(text()).not.toMatch(/session rating/i)
   })
 
   it("lets the host change rules and seats, and start", () => {
