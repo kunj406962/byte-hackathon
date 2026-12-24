@@ -22,25 +22,25 @@ Context recovery file. Update after every validated increment.
 ## Infrastructure
 
 - Vercel project `swarm-byte-hackathon` (Hobby); only `main` auto-deploys
-- Render workspace available; WebSocket service not created yet
-- Supabase org is on the free plan with both active-project slots used by unrelated apps: persistence needs the owner's decision
+- Render workspace available; WebSocket service not created yet. Owner selected Render Free and Neon Free. See current release gates below.
+- Existing Supabase projects are out of scope and must remain untouched. Neon access is pending.
 
 ## Phases
 
 - [x] 1 Audit and stabilize
 - [x] 2 Multiplayer: `server/`, `src/net/`; duel, free for all, teams, private rooms, spectators, reconnect, rematch
 - [x] 3 Evolution engine: 8 genes, clades, adaptations, mutation offers
-- [ ] 4 Gameplay: balance tuning in progress on `ascension/balance`
+- [x] 4 Gameplay: reviewed and integrated `ascension/balance`
 - [x] 5 Biomes: seven
-- [ ] 6 AI: eight personalities; tuning in progress on `ascension/balance`
+- [x] 6 AI: eight personalities; balance branch reviewed and integrated
 - [x] 7 Progression: levels, achievements, discoveries, looks; stored in the browser
 - [x] 8 Replay: local and online, fingerprint-verified
 - [x] 9 Visuals
 - [x] 10 Sound (synthesized), accessibility, controls
-- [ ] 11 Performance: rerun the load test after balance
+- [x] 11 Local performance: final five-room load test passed; hosted capacity remains gated
 - [x] 12 Security headers, origin allow-list, rate limits; server hosting is the owner's decision
-- [ ] 13 Tests: all suites green before balance; rerun after
-- [ ] 14 Release: plan in `docs/OPERATIONS.md`; nothing pushed or deployed yet
+- [x] 13 Local tests: 457 tests, nine PostgreSQL checks, all seven Chromium scenarios, Chromium/WebKit replay parity; Firefox unavailable
+- [ ] 14 Release: branch pushed and draft PR open; protected frontend-only preview deployed. Hosted multiplayer and production gates remain.
 
 ## How it is validated
 
@@ -80,3 +80,5 @@ Persistent account authentication, cross-device progression and account history 
 2. Verify Render remaining shared free hours and included bandwidth. Provision only the new staging service after this check.
 3. Apply PostgreSQL migrations and use a restricted server role. Rebuild the Vercel preview with the staging WebSocket URL and exact origin allow-list.
 4. Run hosted independent-browser acceptance, persistence/isolation checks and host capacity/network testing. Promote only after green acceptance on the same commit.
+
+Final local evidence at `f85af8c`: 457 tests passed, nine isolated PostgreSQL tests passed, typecheck/lint/both builds passed. All seven Chromium scenarios passed after adaptive buffering, zero skipped ticks. WebKit matched all seven replay fixtures. Final isolated five-room/ten-client/60-second sample sustained 10 Hz, P95 tick 5.861 ms, P95 acknowledgement 35.5 ms, 13.2 KB/s/player wire, RSS 122 MB, zero skipped ticks. See docs/ascension-benchmarks.json. Benchmark server processes were stopped. No hosted capacity claim is made.

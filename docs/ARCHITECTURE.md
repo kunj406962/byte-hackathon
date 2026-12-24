@@ -31,9 +31,9 @@ Screens depend on `Session` in `src/app/contracts.ts`, not on where a match runs
 
 - **The server decides.** Each `Room` owns one headless Forge engine. Clients send intents; the server adds the colony from the seat, so a message cannot name another player's colony. DNA, cooldowns, genomes, damage and results are never read from a client.
 - **Trust boundary.** `parseClientMessage` rebuilds every message from known fields and rejects the rest. Sockets have an origin allow-list, a size limit, token buckets and a per-address limit.
-- **Frames.** Ten binary frames a second. A cell costs 13 bytes; genome and ancestry are sent once at birth; food is sent when it appears or disappears, and its drift is computed on both sides; other sections are JSON and sent only when they change. A client that falls behind skips frames, then gets a full one.
+- **Frames.** Ten binary frames a second. A surviving cell normally costs 4 bytes; genome and ancestry are sent once at birth; food is sent when it appears or disappears, and its drift is computed on both sides; other sections are JSON and sent only when they change. WebSocket compression uses bounded concurrency with no context takeover. A client that falls behind skips frames, then gets a full one.
 - **Hidden information.** Rivals' DNA, loadouts and cooldowns are never sent during a match.
-- **Playback.** `RemoteWorld` shows the match about 170 ms late and interpolates. A player's own marker and ability cost show at once and are corrected if refused.
+- **Playback.** `RemoteWorld` shows the match at least about 170 ms late and interpolates, increasing the buffer up to 400 ms as measured arrival jitter grows. A player's own marker and ability cost show at once and are corrected if refused.
 - **Reconnecting.** Identity is a signed guest token. A dropped player keeps their seat; after 15 s the AI covers for them, and hands back when they return. Leaving a ranked duel, or 60 s away from one, forfeits it.
 - **Matchmaking.** Duels are ranked (Elo) and pair similar ratings, widening with waiting time. Free-for-all and teams offer labelled AI opponents after 15 s. Queue counts are the real number of people waiting.
 - **Versions.** `PROTOCOL_VERSION` covers messages, frames and rules. Raise it when any of them change: old tabs are asked to reload, and old replays are marked as recorded by another version.
