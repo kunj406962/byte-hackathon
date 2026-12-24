@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest"
 
-import { BIOME_IDS } from "@/core/biomes"
+import { BIOME_IDS, BIOMES } from "@/core/biomes"
 import { PERSONALITIES } from "@/core/config"
 import { TUNING } from "@/core/constants"
+import { phenotype } from "@/core/genetics"
 import { advanceMatch, beginMatch } from "@/core/match"
 import type { BiomeId } from "@/core/types"
 import { createMatchWorld } from "@/core/world"
 
 import { lineup, rival } from "../../scripts/simulation/experiments"
 import { checkInvariants } from "../../scripts/simulation/harness"
+import { gap } from "./fixtures"
 
 const start = (biome: BiomeId, durationSeconds = 60) => {
   const world = createMatchWorld(
@@ -41,6 +43,27 @@ describe("determinism", () => {
       expect(state(choppy)).toEqual(state(smooth))
     },
   )
+
+  it("never makes a cell jump: every step is swimming, current and a capped shove", () => {
+    for (const biome of ["coral", "deep"] as const) {
+      const world = start(biome)
+      const { strength } = BIOMES[biome].current
+      while (world.match.phase === "running") {
+        const before = new Map(world.organisms.map((o) => [o.id, o.position]))
+        advanceMatch(world, TUNING.tick)
+        for (const { id, position, genome } of world.organisms) {
+          const from = before.get(id)
+          if (!from) continue
+          // Migration and bloodlust are the only things that lift the top speed.
+          const swim =
+            phenotype(genome).maxSpeed * TUNING.migration.speed * 1.05
+          expect(gap(position, from)).toBeLessThanOrEqual(
+            (swim + strength * 2) * TUNING.tick + TUNING.steer.maxShove + 1e-6,
+          )
+        }
+      }
+    }
+  })
 
   it("differs between seeds and ends exactly on time", () => {
     const a = start("basin")

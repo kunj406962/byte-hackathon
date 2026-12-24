@@ -57,6 +57,8 @@ export const TUNING = {
   mutationStep: 15,
   radius: 7,
   perception: 95,
+  // Rivals further away than this are seen but not feared.
+  alert: 70,
   helpRange: 45,
   perceptionEvery: 3,
   spawnSpread: 60,
@@ -72,9 +74,10 @@ export const TUNING = {
   energy: {
     startShare: 0.6,
     base: 0.5,
-    aggression: 2.6,
+    aggression: 2.3,
     mobility: 0.5,
     movePerPixel: 0.01,
+    moveMobility: 0.3,
     max: 100,
     maxMetabolism: 60,
     efficiency: 0.55,
@@ -82,7 +85,7 @@ export const TUNING = {
   health: {
     base: 80,
     aggression: 60,
-    reproduction: -10,
+    reproduction: -25,
     starve: 10,
     regen: 3,
     regenCost: 0.6,
@@ -90,12 +93,12 @@ export const TUNING = {
   combat: {
     reach: 3,
     cooldown: 0.8,
-    damage: 5,
-    damageAggression: 10,
+    damage: 4,
+    damageAggression: 20,
     cost: 0.4,
-    costAggression: 3,
-    corpseBase: 2,
-    corpseShare: 0.15,
+    costAggression: 2,
+    corpseBase: 12,
+    corpseShare: 0.35,
     defendRange: 55,
   },
   reproduction: {
@@ -108,9 +111,12 @@ export const TUNING = {
     frailty: 0.3,
   },
   steer: {
-    separation: 2.2,
-    cohesion: 0.12,
+    // Share of an overlap resolved per tick, and the most any crowd may move a cell in one.
+    separation: 0.73,
+    maxShove: 1.8,
+    cohesion: 0.08,
     alignment: 0.2,
+    atMeals: 0.3,
     pheromone: 1.8,
     accel: 3,
     wanderTurn: 9,
@@ -132,17 +138,31 @@ export const TUNING = {
   // New genes, as change per unit above the neutral 0.25. Each buys something and costs something.
   genes: {
     resilience: { health: 0.6, resist: 1.3, speed: -0.3, upkeep: 0.35 },
-    perception: { range: 1.4, upkeep: 0.9, decoyImmune: 0.4 },
-    cooperation: { share: 14, pack: 0.6, cohesion: 6, move: 0.5, store: -0.25 },
+    perception: { range: 1.4, insight: 0.3, upkeep: 0.35, decoyImmune: 0.4 },
+    cooperation: {
+      share: 14,
+      pack: 0.6,
+      huddle: 1.2,
+      cohesion: 3,
+      move: 0.5,
+      store: -0.25,
+    },
     adaptability: {
       mutation: 1.6,
       acclimate: 1.2,
-      health: -0.25,
+      settle: 1.2,
+      health: -0.1,
       upkeep: 0.25,
     },
   },
   acclimateSeconds: 40,
-  cooperation: { giveAbove: 0.55, needBelow: 0.35, packSize: 4 },
+  cooperation: {
+    giveAbove: 0.55,
+    needBelow: 0.35,
+    near: 60,
+    packSize: 4,
+    shelter: 0.45,
+  },
   // An offspring this far (total points moved) from its branch's founder starts a new branch.
   branch: { distance: 70, maxAlive: 6, minColony: 6 },
   hotspot: { minCells: 3, payoutSeconds: 9, dna: 1, spawnPerSecond: 0.55 },
@@ -150,10 +170,10 @@ export const TUNING = {
   current: { drag: 0.85 },
   biofilm: { mitigation: 0.5, ownSpeed: 0.75, enemySpeed: 0.7 },
   dormancy: { burn: 0.12, mitigation: 0.5, speed: 0.1 },
-  migration: { speed: 1.25, moveCost: 0.3 },
+  migration: { speed: 1.25, moveCost: 0.3, spread: 90 },
   regenerationCost: 0.35,
   // Prolific genomes have small bodies: cheaper upkeep, smaller energy store.
-  smallBody: { upkeep: 0.9, store: 0.35 },
+  smallBody: { upkeep: 0.6, store: 0.35 },
 }
 
 /** Colony-wide priorities: multipliers on what cells want to do. Free, but slow to change. */
@@ -168,8 +188,8 @@ export const STANCES: Record<
   }
 > = {
   balanced: { forage: 1, hunt: 1, defend: 1, flee: 1, cohesion: 1 },
-  forage: { forage: 1.35, hunt: 0.55, defend: 0.9, flee: 1.1, cohesion: 0.6 },
-  hunt: { forage: 0.85, hunt: 1.4, defend: 1.1, flee: 0.8, cohesion: 1.4 },
-  defend: { forage: 0.95, hunt: 0.45, defend: 1.4, flee: 1.15, cohesion: 5 },
-  spread: { forage: 1.1, hunt: 0.8, defend: 0.8, flee: 1.1, cohesion: -2.5 },
+  forage: { forage: 1.25, hunt: 0.5, defend: 0.8, flee: 1.1, cohesion: 0.6 },
+  hunt: { forage: 0.95, hunt: 1.2, defend: 1.1, flee: 0.8, cohesion: 1.2 },
+  defend: { forage: 1.05, hunt: 0.3, defend: 1.1, flee: 0.9, cohesion: 4 },
+  spread: { forage: 1, hunt: 0.8, defend: 0.6, flee: 1.1, cohesion: -1.5 },
 }

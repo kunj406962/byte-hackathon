@@ -9,7 +9,7 @@ import { addEffect, advanceWorld, placePheromone } from "@/core/simulation"
 import type { Genome } from "@/core/types"
 import { createWorld } from "@/core/world"
 
-import { add, arena, passive, ticks } from "./fixtures"
+import { add, arena, gap, passive, ticks } from "./fixtures"
 
 const { predator, colonizer, survivor } = SPECIES_PRESETS
 describe("genetics", () => {
@@ -322,6 +322,60 @@ describe("diet and swarm tactics", () => {
     add(world, "rival-a", passive, { x: 300, y: 350 }, 60)
     ticks(world, 3)
     expect(outsider.behavior).toBe("defend")
+  })
+})
+
+describe("crowding", () => {
+  it("never moves a cell further in a tick than it can swim plus the shove cap", () => {
+    // Forty cells rallied onto one marker: the densest pack the game can make.
+    const world = arena()
+    for (let i = 0; i < 40; i++)
+      add(
+        world,
+        "player",
+        survivor,
+        { x: 400 + (i % 7) * 3, y: 400 + Math.floor(i / 7) * 3 },
+        100,
+      )
+    placePheromone(world, "player", { x: 409, y: 409 }, "attract", 120, 60)
+    let furthest = 0
+    for (let i = 0; i < 300; i++) {
+      const before = new Map(world.organisms.map((o) => [o.id, o.position]))
+      advanceWorld(world, TUNING.tick)
+      for (const { id, position, velocity } of world.organisms) {
+        const step = gap(position, before.get(id)!)
+        const swim = Math.hypot(velocity.x, velocity.y) * TUNING.tick
+        furthest = Math.max(furthest, step)
+        expect(step).toBeLessThanOrEqual(swim + TUNING.steer.maxShove + 1e-6)
+      }
+    }
+    // The cap was reached, so the pack was dense enough to test it.
+    expect(furthest).toBeGreaterThan(TUNING.steer.maxShove)
+  })
+
+  it("still pulls overlapping cells apart", () => {
+    const world = arena()
+    for (let i = 0; i < 25; i++)
+      add(
+        world,
+        "player",
+        passive,
+        { x: 400 + (i % 5) * 2, y: 400 + Math.floor(i / 5) * 2 },
+        100,
+      )
+    const overlaps = () => {
+      const cells = world.organisms
+      let count = 0
+      cells.forEach((a, i) =>
+        cells.slice(i + 1).forEach((b) => {
+          if (gap(a.position, b.position) < TUNING.radius * 1.6) count++
+        }),
+      )
+      return count
+    }
+    expect(overlaps()).toBeGreaterThan(250)
+    ticks(world, 90)
+    expect(overlaps()).toBeLessThan(5)
   })
 })
 

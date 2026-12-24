@@ -144,6 +144,8 @@ interface Tick {
   biofilms: Effect[]
   decoys: Effect[]
   hazards: Hazard[]
+  /** Cells already swimming to each nutrient. */
+  claims: Map<string, number>
 }
 
 const CELL = 48
@@ -211,6 +213,10 @@ export function stepWorld(world: WorldState, rng: Rng) {
   const { cells, food } = gridsFor(world.arena.width)
   cells.rebuild(organisms)
   food.rebuild(world.nutrients)
+  const claims = new Map<string, number>()
+  for (const { behavior, targetId } of organisms)
+    if (behavior === "forage" && targetId)
+      claims.set(targetId, (claims.get(targetId) ?? 0) + 1)
   const ofKind = (kind: Effect["kind"]) =>
     world.effects.filter((e) => e.kind === kind && e.position)
   const t: Tick = {
@@ -227,6 +233,7 @@ export function stepWorld(world: WorldState, rng: Rng) {
     biofilms: ofKind("biofilm"),
     decoys: ofKind("decoy"),
     hazards: world.hazards.filter((h) => h.startsAt <= now && h.endsAt > now),
+    claims,
   }
 
   // Staggered perception: each organism re-thinks every perceptionEvery ticks.
@@ -261,12 +268,22 @@ export function stepWorld(world: WorldState, rng: Rng) {
   cleanup(t)
 }
 
+/** 0 at birth to 1 once a cell has lived `acclimateSeconds`; adaptable genomes profit from it. */
+const settled = (world: WorldState, o: Organism) =>
+  Math.min(
+    1,
+    ((world.tick - o.bornTick) * TUNING.tick) / TUNING.acclimateSeconds,
+  )
+
 /** Share of environmental harm a cell takes, given its genes and how long it has acclimatised. */
-function exposure(world: WorldState, o: Organism, traits: Traits) {
-  const age = (world.tick - o.bornTick) * TUNING.tick
-  const adapted = traits.acclimate * Math.min(1, age / TUNING.acclimateSeconds)
-  return clamp(1 - traits.resist - adapted, 0.1, 1.4)
-}
+const exposure = (world: WorldState, o: Organism, traits: Traits) =>
+  clamp(
+    1 -
+      traits.resist -
+      (traits.acclimate && traits.acclimate * settled(world, o)),
+    0.1,
+    1.4,
+  )
 
 /** 0 to 1: how badly a cell wants out of a zone. Harm it can heal as fast as it takes is ignored. */
 function dread(world: WorldState, o: Organism, traits: Traits, zone: Danger) {
@@ -299,8 +316,14 @@ function decide(t: Tick, o: Organism) {
   let foodD2 = range2
   t.food.near(x, y, range, (index) => {
     const n = world.nutrients[index]!
-    const d2 = dist2(o.position, n.position)
+    let d2 = dist2(o.position, n.position)
     if (d2 >= foodD2 || n.energy <= 0) return
+    if (traits.insight) {
+      // A meal others are already after counts as further away.
+      const others = (t.claims.get(n.id) ?? 0) - Number(o.targetId === n.id)
+      d2 *= (1 + traits.insight * others) ** 2
+      if (d2 >= foodD2) return
+    }
     for (const zone of forbidding) if (inZone(n.position, zone)) return
     foodD2 = d2
     food = n
@@ -308,8 +331,11 @@ function decide(t: Tick, o: Organism) {
   let enemy: Organism | null = null
   let enemyD2 = range2
   let friends = 0
+  let close = 0
   let allyHealth = 0
   let threat = 0
+  // Sharp eyes find food and prey further out; only what is close is worth running from.
+  const alert = Math.min(range, TUNING.alert * t.biome.visibility)
   let needy: string | null = null
   let need: number = TUNING.cooperation.needBelow
   let flockX = 0
@@ -323,6 +349,7 @@ function decide(t: Tick, o: Organism) {
     if (d2 >= range2) return
     if (other.speciesId === o.speciesId) {
       friends++
+      if (d2 < TUNING.cooperation.near ** 2) close++
       allyHealth += other.health
       flockX += other.position.x
       flockY += other.position.y
@@ -342,14 +369,15 @@ function decide(t: Tick, o: Organism) {
       allyHealth += other.health
       return
     }
-    if (!them.harmless) threat += phenotype(other.genome).damage * other.health
+    if (!them.harmless && d2 < alert * alert)
+      threat += phenotype(other.genome).damage * other.health
     if (d2 < enemyD2) {
       enemyD2 = d2
       enemy = other
     }
   })
   o.helpId = needy
-  o.allies = Math.min(friends, TUNING.cooperation.packSize)
+  o.allies = Math.min(close, TUNING.cooperation.packSize)
   o.flock = friends
     ? { x: flockX / friends - x, y: flockY / friends - y }
     : { x: 0, y: 0 }
@@ -408,7 +436,12 @@ function decide(t: Tick, o: Organism) {
     if (threatened && !t.colonies[foe.speciesId]!.harmless)
       consider(0.7 * stance.defend, "defend", foe.id)
   }
-  if (foe && !bold && !t.colonies[foe.speciesId]!.harmless)
+  if (
+    foe &&
+    !bold &&
+    enemyD2 < alert * alert &&
+    !t.colonies[foe.speciesId]!.harmless
+  )
     consider(
       (0.5 + (1 - traits.aggression) * 0.9) * stance.flee,
       "flee",
@@ -468,7 +501,16 @@ function targetOf(t: Tick, o: Organism): Point | null {
       return t.nutrients.get(id)?.position ?? null
     case "rally":
       return t.world.pheromones.find((p) => p.id === id)?.position ?? null
-    case "migrate":
+    case "migrate": {
+      // Cells settle around the point, each in its own place, instead of piling onto it.
+      const at = t.world.effects.find((e) => e.id === id)?.position
+      if (!at) return null
+      const reach = TUNING.migration.spread * Math.sqrt((o.seq % 16) / 16)
+      return {
+        x: at.x + Math.cos(o.seq * 2.4) * reach,
+        y: at.y + Math.sin(o.seq * 2.4) * reach,
+      }
+    }
     case "lured":
       return t.world.effects.find((e) => e.id === id)?.position ?? null
     case "hunt":
@@ -512,16 +554,19 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
     dy = Math.sin(o.heading)
   }
 
-  // Lightweight cohesion and alignment from cached perception.
+  // Lightweight cohesion and alignment from cached perception. A meal comes before the swarm:
+  // held together at the table, a colony starves on one patch.
+  const drill = o.behavior === "forage" ? steer.atMeals : 1
   if (flockLen > 1) {
-    const pull = steer.cohesion * traits.cohesion * colony.stance.cohesion
+    const pull =
+      steer.cohesion * traits.cohesion * colony.stance.cohesion * drill
     dx += (o.flock.x / flockLen) * pull
     dy += (o.flock.y / flockLen) * pull
   }
   const alignLen = Math.hypot(o.align.x, o.align.y)
   if (alignLen > 1) {
-    dx += (o.align.x / alignLen) * steer.alignment
-    dy += (o.align.y / alignLen) * steer.alignment
+    dx += (o.align.x / alignLen) * steer.alignment * drill
+    dy += (o.align.y / alignLen) * steer.alignment * drill
   }
 
   // Own-species pheromones: attract pulls gently even when not rallying, repel always pushes away.
@@ -614,12 +659,16 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
   if (target) o.heading = Math.atan2(o.velocity.y, o.velocity.x)
 
   const before = o.position
-  const shove = steer.separation * dt * 10
+  // Neighbours add up in a dense pack, so the shove is capped: crowds ooze apart, never jump.
+  const px = push[index * 2]! * steer.separation
+  const py = push[index * 2 + 1]! * steer.separation
+  const shove = Math.min(1, steer.maxShove / (Math.hypot(px, py) || 1))
   const swim = {
-    x: before.x + o.velocity.x * dt + push[index * 2]! * shove,
-    y: before.y + o.velocity.y * dt + push[index * 2 + 1]! * shove,
+    x: before.x + o.velocity.x * dt + px * shove,
+    y: before.y + o.velocity.y * dt + py * shove,
   }
-  const travelled = Math.hypot(swim.x - before.x, swim.y - before.y)
+  // Only swimming costs energy; being jostled or carried does not.
+  const travelled = Math.hypot(o.velocity.x, o.velocity.y) * dt
   const drift = driftAt(world, before)
   if (drift) {
     // Strong swimmers hold their line; weak ones are carried.
@@ -696,13 +745,19 @@ function interact(t: Tick, o: Organism) {
   const range = TUNING.radius * 2 + TUNING.combat.reach
   if (dist2(o.position, target.position) > range * range) return
   const pack = 1 + (traits.pack * o.allies) / TUNING.cooperation.packSize
-  let guard = theirs.dormant ? TUNING.dormancy.mitigation : 1
+  // Safety in numbers: company shields a cell, so a scattered colony is easy prey.
+  let guard =
+    1 -
+    (TUNING.cooperation.shelter * target.allies) / TUNING.cooperation.packSize
+  if (theirs.dormant) guard *= TUNING.dormancy.mitigation
   for (const film of t.biofilms)
     if (
       t.colonies[film.speciesId!]?.team === theirs.team &&
       dist2(target.position, film.position!) < film.radius! ** 2
-    )
-      guard = Math.min(guard, TUNING.biofilm.mitigation)
+    ) {
+      guard *= TUNING.biofilm.mitigation
+      break
+    }
   o.attackCooldown = TUNING.combat.cooldown
   o.energy -= traits.attackCost * (1 + mine.bloodlust)
   target.health -= traits.damage * (1 + mine.bloodlust) * pack * guard
@@ -726,6 +781,10 @@ function metabolize(t: Tick, o: Organism) {
     burn *=
       1 +
       TUNING.climate.burn * Math.abs(temperature) * exposure(world, o, traits)
+  if (traits.settle) burn *= 1 - traits.settle * settled(world, o)
+  // Kin huddle: a cooperative cell in company idles cheaply, alone it does not.
+  if (traits.huddle)
+    burn *= 1 - (traits.huddle * o.allies) / TUNING.cooperation.packSize
   if (colony.dormant) burn *= TUNING.dormancy.burn
   o.energy -= burn * dt
   if (o.energy <= 0) {

@@ -101,7 +101,7 @@ export interface Organism {
   targetId: string | null
   /** Hungry kin this cell is feeding (cooperation). */
   helpId: string | null
-  /** Allies in sight, capped; scales pack tactics. */
+  /** Kin close by, capped; scales pack tactics, huddling and shelter. */
   allies: number
   /** Friend centroid offset and mean friend velocity, refreshed at perception. */
   flock: Point
