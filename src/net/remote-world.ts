@@ -47,6 +47,7 @@ export class RemoteWorld {
   private playTick = 0
   private newest = 0
   private newestAt = 0
+  private jitterTicks = 0
   private renderedAt = 0
   private me: PrivateState | null = null
   private confirmed: Pheromone[] = []
@@ -71,6 +72,12 @@ export class RemoteWorld {
     }
     if (frame.key) this.queue = []
     else if (!this.ready || frame.tick <= this.newest) return this.ready
+    if (!frame.key && this.ready) {
+      const variation = Math.abs(
+        (now - this.newestAt) * TICKS_PER_MS - (frame.tick - this.newest),
+      )
+      this.jitterTicks += (Math.min(variation, 12) - this.jitterTicks) * 0.1
+    } else this.jitterTicks = 0
     this.newest = frame.tick
     this.newestAt = now
     if (frame.key) {
@@ -146,7 +153,9 @@ export class RemoteWorld {
 
     // Follow the server clock, running a little fast or slow to absorb drift.
     const goal =
-      this.newest + (now - this.newestAt) * TICKS_PER_MS - DELAY_TICKS
+      this.newest +
+      (now - this.newestAt) * TICKS_PER_MS -
+      Math.min(12, DELAY_TICKS + this.jitterTicks * 2)
     const lead = goal - this.playTick
     if (Math.abs(lead) > SNAP_TICKS) this.playTick = goal
     else

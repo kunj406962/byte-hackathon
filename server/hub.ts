@@ -94,8 +94,14 @@ export class Hub {
     this.wss = new WebSocketServer({
       noServer: true,
       maxPayload: MAX_MESSAGE_BYTES,
-      // Frames are already compact; compressing them would cost CPU and memory per socket.
-      perMessageDeflate: false,
+      // Bound compression work and discard contexts between messages.
+      perMessageDeflate: {
+        threshold: 1024,
+        concurrencyLimit: 1,
+        serverNoContextTakeover: true,
+        clientNoContextTakeover: true,
+        zlibDeflateOptions: { level: 3 },
+      },
     })
   }
 
@@ -509,6 +515,8 @@ export class Hub {
     mode !== "duel" && performance.now() - ticket.since >= AI_OFFER_MS
 
   private matchmake() {
+    // Keep tickets in place until a room is available.
+    if (this.rooms.size >= this.options.maxRooms) return
     const now = performance.now()
     // Pairing changes the queue, so look for each pair in the queue as it is then.
     for (let pair = this.closestDuel(now); pair; pair = this.closestDuel(now))

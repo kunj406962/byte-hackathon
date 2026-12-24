@@ -17,7 +17,6 @@ services:
     buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false && pnpm build:server
     startCommand: node dist-server/index.js
     healthCheckPath: /healthz
-    maxShutdownDelaySeconds: 60
     envVars:
       - key: NODE_VERSION
         value: "26"
@@ -26,7 +25,7 @@ services:
       - key: TRUST_PROXY
         value: "1"
       - key: SHUTDOWN_GRACE_MS
-        value: "40000"
+        value: "25000"
       - key: SESSION_SECRET
         generateValue: true
       - key: ALLOWED_ORIGINS

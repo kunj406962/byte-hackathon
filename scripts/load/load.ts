@@ -1,5 +1,7 @@
 // Load test: real sockets against a running match server.
 //   pnpm load [ws-url] [rooms] [humans per room] [colonies] [seconds]
+import type { Socket } from "node:net"
+
 import WebSocket from "ws"
 
 import type { RoomView } from "../../src/app/contracts"
@@ -15,6 +17,11 @@ const [url = "ws://127.0.0.1:8787/ws", ...counts] = process.argv.slice(2)
 const [rooms = 5, humans = 2, size = 8, seconds = 30] = counts.map(Number)
 
 class Bot {
+  transport: Socket | null = null
+  wireStart = 0
+  get wireBytes() {
+    return (this.transport?.bytesRead ?? 0) - this.wireStart
+  }
   bytes = 0
   frames = 0
   keyframes = 0
@@ -36,6 +43,9 @@ class Bot {
   readonly online: Promise<void>
 
   constructor(name: string) {
+    this.socket.on("upgrade", (response) => {
+      this.transport = response.socket
+    })
     this.socket.binaryType = "arraybuffer"
     this.online = new Promise((done, fail) => {
       this.socket.on("error", fail)
@@ -151,6 +161,7 @@ for (let i = 0; i < warmUp; i++) {
   await pause(1000)
 }
 for (const bot of bots) {
+  bot.wireStart = bot.transport?.bytesRead ?? 0
   bot.bytes = bot.frames = 0
   bot.gaps = []
   bot.acks = []
@@ -170,6 +181,14 @@ process.stdout.write(
       size,
       seconds: Math.round(elapsed),
       peakCells: Math.max(...bots.map((bot) => bot.peakCells)),
+      wireKilobytesPerSecondPerPlayer: Number(
+        (
+          bots.reduce((n, bot) => n + bot.wireBytes, 0) /
+          bots.length /
+          elapsed /
+          1000
+        ).toFixed(1),
+      ),
       kilobytesPerSecondPerPlayer: Number(
         (
           bots.reduce((n, bot) => n + bot.bytes, 0) /

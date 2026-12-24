@@ -112,30 +112,33 @@ const mark = (client: NetClient, x: number) =>
   })
 
 describe("bad connections", () => {
-  it("plays smoothly with 150 ms round trips and jitter", async () => {
-    await serve()
-    link = new BadLink(75, 40)
-    await link.open(url)
-    const ann = join("Ann", { at: link.url })
-    const ben = join("Ben")
-    await Promise.all([online(ann), online(ben)])
-    await startMatch(ann, ben)
-    await watch(ann, 1000)
+  it.each([40, 120])(
+    "plays smoothly with 150 ms round trips and %i ms jitter",
+    async (jitter) => {
+      await serve()
+      link = new BadLink(75, jitter)
+      await link.open(url)
+      const ann = join("Ann", { at: link.url })
+      const ben = join("Ben")
+      await Promise.all([online(ann), online(ben)])
+      await startMatch(ann, ben)
+      await watch(ann, 1000)
 
-    const seen = await watch(ann, 3000)
-    expect(seen.backwards).toBe(0)
-    expect(seen.frozenShare).toBeLessThan(0.02)
-    expect(seen.biggestJump).toBeLessThan(0.1)
-    expect(seen.speed).toBeGreaterThan(0.95)
-    expect(seen.speed).toBeLessThan(1.05)
+      const seen = await watch(ann, 3000)
+      expect(seen.backwards).toBe(0)
+      expect(seen.frozenShare).toBeLessThan(0.02)
+      expect(seen.biggestJump).toBeLessThan(0.1)
+      expect(seen.speed).toBeGreaterThan(0.95)
+      expect(seen.speed).toBeLessThan(1.05)
 
-    // The player sees their own marker at once, without waiting for the round trip.
-    mark(ann, 380)
-    expect(see(ann).pheromones).toHaveLength(1)
-    await until(() => see(ben).pheromones.length === 1)
-    await until(() => !see(ann).pheromones[0]!.id.startsWith("ghost"))
-    expect(see(ann).pheromones).toHaveLength(1)
-  })
+      // The player sees their own marker at once, without waiting for the round trip.
+      mark(ann, 380)
+      expect(see(ann).pheromones).toHaveLength(1)
+      await until(() => see(ben).pheromones.length === 1)
+      await until(() => !see(ann).pheromones[0]!.id.startsWith("ghost"))
+      expect(see(ann).pheromones).toHaveLength(1)
+    },
+  )
 
   it("catches up after a stall and resumes after a cut", async () => {
     await serve()

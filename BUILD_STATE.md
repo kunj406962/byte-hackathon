@@ -56,9 +56,27 @@ Context recovery file. Update after every validated increment.
 - Browser and Node maths differ, so the simulation uses `src/core/maths.ts` (lint-enforced). Verified in Chromium and WebKit with `tests/e2e/determinism.mjs`; Firefox did not launch on the development Mac and is unverified. `**` is still used and is not covered by the lint rule.
 - Capacity and bandwidth figures predate the balance work and must be measured again.
 
+## Takeover checkpoint — December 24, 2026
+
+- Integrated balance/AI in `7757afe`. Resolved the movement-energy merge conflict using deterministic `hypot`; replaced new platform trigonometry calls with existing deterministic helpers.
+- Recovered all 11 UI edits in `fb39dce`, including one-step Quick Match. Original UI worktree and edits remain intact. A backup patch is `/tmp/swarm-ui-recovery.patch`.
+- Both commits and rollback tag pushed. Draft PR https://github.com/kunj406962/byte-hackathon/pull/14. Initial GitHub CI passed.
+- Integrated baseline passed 455 tests, typecheck, lint, both builds and nine isolated PostgreSQL tests. Seven Chromium browser scenarios passed. Seven replay fixtures match in Chromium and WebKit. Firefox cannot launch (profile folder error).
+- Follow-up fixes preserve matchmaking tickets at room capacity, enable bounded WebSocket compression, measure actual wire bytes, and adapt playback buffering to jitter. Expanded 120 ms jitter test passed. Final validation and benchmark results are in docs/ASCENSION_RELEASE.md.
+- Free Render Blueprint validation found unsupported maxShutdownDelaySeconds in the inherited configuration. Removed it and set application drain to 25 s. Both Blueprints now validate.
+- Frontend-only protected Vercel preview https://swarm-byte-hackathon-i5jc15zdh-xander-rancaps-projects.vercel.app is READY and returns HTTP 200 with security headers through authenticated CLI. No multiplayer backend configured. Production unchanged.
+
+## Current release gates
+
+Owner selected existing Vercel frontend + Neon Free + Render Free. No paid upgrades. No existing Supabase/Render services may change. Use the separate render.staging.yaml, initially one room and 24 connections. Starter compatibility is prepared without purchasing it.
+
+Neon is not connected, so account capacity, project creation, Managed Better Auth and deployed PostgreSQL remain blocked. Connection was requested. Eight existing Render web services use Free, sharing 750 instance-hours. Remaining hours and bandwidth are unavailable through the current tools, and browser account access is unavailable. Owner was asked for remaining quota. Provisioning must wait for that required check to protect existing services.
+
+Persistent account authentication, cross-device progression and account history UI remain unfinished. Existing signed guest identity and PostgreSQL match/rating persistence do not fulfill those account requirements. Keep the PR in draft and do not promote production until these features and hosted multiplayer acceptance pass.
+
 ## Next
 
-1. Review and merge `ascension/balance` (committed, stopped before its final measurements; its new code may still use `Math.sin` and friends, lint will say).
-2. `ascension/ui` has 11 uncommitted files in `../byte-hackathon-asc-ui`: one-step quick match, tutorial card placement, evidence minimum for lessons. Finish its tests, commit, merge.
-3. Rerun every check above, then `pnpm load` for capacity and bandwidth.
-4. Push `feat/ascension` and tag `v0.1.0-hackathon`, open the pull request, stage it (`docs/OPERATIONS.md`).
+1. Connect Neon and verify Free account capacity. Configure Managed Better Auth with its branch-specific SDK and issuer. Bind verified identities on the server and finish isolated account progression/history.
+2. Verify Render remaining shared free hours and included bandwidth. Provision only the new staging service after this check.
+3. Apply PostgreSQL migrations and use a restricted server role. Rebuild the Vercel preview with the staging WebSocket URL and exact origin allow-list.
+4. Run hosted independent-browser acceptance, persistence/isolation checks and host capacity/network testing. Promote only after green acceptance on the same commit.

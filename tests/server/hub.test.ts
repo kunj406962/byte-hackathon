@@ -38,6 +38,7 @@ describe("connecting", () => {
     await serve({ origins: new Set(["https://swarm.example"]) })
     await expect(raw("https://evil.example")).rejects.toThrow(/403/)
     const old = await raw("https://swarm.example")
+    expect(old.socket.extensions).toContain("permessage-deflate")
     old.send({ t: "hello", v: PROTOCOL_VERSION - 1, name: "x" })
     await until(() => old.closed() === CLOSE.incompatible)
 
@@ -139,6 +140,25 @@ describe("playing together", () => {
 })
 
 describe("matchmaking", () => {
+  it("keeps waiting players queued while all room slots are occupied", async () => {
+    await serve({ maxRooms: 1, countdownMs: 5000 })
+    const host = join("Host")
+    const ann = join("Ann")
+    const ben = join("Ben")
+    await Promise.all([host, ann, ben].map(online))
+    host.createRoom(DEFAULT_SETTINGS)
+    await until(() => host.state.room)
+    ann.enterQueue("duel")
+    ben.enterQueue("duel")
+    await until(() => ann.state.queue?.searching === 2)
+    await new Promise((done) => setTimeout(done, 1200))
+    expect(hub.stats()).toMatchObject({ rooms: 1, searching: 2 })
+    expect(ann.state.queue).not.toBeNull()
+    host.leaveRoom()
+    await until(() => ann.state.room?.ranked && ben.state.room?.ranked)
+    expect(ann.state.room!.code).toBe(ben.state.room!.code)
+  })
+
   it("pairs two duellists and reports the real queue length meanwhile", async () => {
     await serve({ countdownMs: 5000 })
     const ann = join("Ann")

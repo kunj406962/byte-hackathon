@@ -1,0 +1,33 @@
+# New staging service only. Verify shared free quota before applying.
+services:
+  - type: web
+    name: swarm-ascension-staging
+    runtime: node
+    plan: free
+    branch: feat/ascension
+    autoDeploy: false
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false && pnpm build:server
+    startCommand: node dist-server/index.js
+    healthCheckPath: /readyz
+    envVars:
+      - key: NODE_VERSION
+        value: "26"
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: SHUTDOWN_GRACE_MS
+        value: "25000"
+      # Conservative until measured on the actual host. Same settings work on Starter.
+      - key: MAX_ROOMS
+        value: "1"
+      - key: MAX_CONNECTIONS
+        value: "24"
+      - key: MAX_PER_ADDRESS
+        value: "16"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
