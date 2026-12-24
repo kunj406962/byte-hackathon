@@ -39,7 +39,8 @@ export const isLoadout = (value: unknown): value is AbilityId[] =>
   value.length > 0 &&
   value.length <= LOADOUT_SIZE &&
   new Set(value).size === value.length &&
-  value.every((id) => ABILITY_IDS.includes(id))
+  // Spread, because `every` skips the holes of a sparse array.
+  [...value].every((id) => ABILITY_IDS.includes(id))
 
 function isColony(value: unknown): value is ColonySetup {
   if (typeof value !== "object" || value === null) return false
@@ -83,7 +84,7 @@ export function isMatchConfig(value: unknown): value is MatchConfig {
     !Array.isArray(c.colonies) ||
     c.colonies.length < MIN_COLONIES ||
     c.colonies.length > MAX_COLONIES ||
-    !c.colonies.every(isColony)
+    ![...c.colonies].every(isColony)
   )
     return false
   return (

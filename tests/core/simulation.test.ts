@@ -1,63 +1,26 @@
 import { createRng } from "@inglorious/utils/math/rng.js"
 import { describe, expect, it } from "vitest"
 
-import { GENES, POPULATION_LIMIT, TUNING } from "@/core/constants"
+import { classicConfig } from "@/core/config"
+import { GENE_MAX, GENES, limitsFor, TUNING } from "@/core/constants"
 import { isGenome } from "@/core/engine"
-import { mutate, phenotype, SPECIES_PRESETS } from "@/core/genetics"
+import { mutate, phenotype, SPECIES_PRESETS, strain } from "@/core/genetics"
 import { addEffect, advanceWorld, placePheromone } from "@/core/simulation"
-import type { Genome, Point, SpeciesId, WorldState } from "@/core/types"
-import { createWorld, spawnOrganism } from "@/core/world"
+import type { Genome } from "@/core/types"
+import { createWorld } from "@/core/world"
+
+import { add, arena, passive, ticks } from "./fixtures"
 
 const { predator, colonizer, survivor } = SPECIES_PRESETS
-const passive: Genome = {
-  aggression: 0,
-  mobility: 0,
-  metabolism: 50,
-  reproduction: 50,
-}
-
-// An empty arena with no nutrient regrowth, for isolated mechanics.
-function arena() {
-  const world = createWorld(7)
-  world.organisms = []
-  world.nutrients = []
-  world.nutrientBudget = -1e9
-  world.match = { phase: "running", elapsedSeconds: 0 }
-  return world
-}
-
-function add(
-  world: WorldState,
-  speciesId: SpeciesId,
-  genome: Genome,
-  position: Point,
-  energy = 50,
-) {
-  const rng = createRng(world.nextId + 1)
-  const organism = spawnOrganism(
-    world,
-    speciesId,
-    position,
-    { ...genome },
-    0,
-    null,
-    rng,
-  )
-  organism.energy = energy
-  organism.reproduceCooldown = 999
-  return organism
-}
-
-const ticks = (world: WorldState, count: number) => {
-  for (let i = 0; i < count; i++) advanceWorld(world, TUNING.tick)
-}
-
 describe("genetics", () => {
-  it("mutates within the 100-point budget, gene cap and step size", () => {
+  it("mutates within the 200-point budget, gene cap and step size", () => {
     const rng = createRng(3)
+    const none = Object.fromEntries(
+      GENES.map((g) => [g, 0]),
+    ) as unknown as Genome
     const extremes: Genome[] = [
-      { aggression: 80, mobility: 20, metabolism: 0, reproduction: 0 },
-      { aggression: 100, mobility: 0, metabolism: 0, reproduction: 0 },
+      { ...none, aggression: 80, mobility: 80, metabolism: 40 },
+      { ...none, adaptability: 80, resilience: 80, cooperation: 40 },
       predator,
     ]
     let changed = 0
@@ -69,10 +32,9 @@ describe("genetics", () => {
           (sum, g) => sum + Math.abs(child[g] - parent[g]),
           0,
         )
-        expect(moved).toBeLessThanOrEqual(TUNING.mutationStep * 2)
-        for (const g of GENES)
-          if (child[g] > parent[g])
-            expect(child[g]).toBeLessThanOrEqual(TUNING.geneMax)
+        const step = TUNING.mutationStep * phenotype(parent).mutationRate
+        expect(moved).toBeLessThanOrEqual(Math.max(2, Math.round(step)) * 2)
+        for (const g of GENES) expect(child[g]).toBeLessThanOrEqual(GENE_MAX)
         if (moved) changed++
       }
     expect(changed).toBeGreaterThan(1000)
@@ -91,12 +53,7 @@ describe("genetics", () => {
   })
 
   it("gives every gene a benefit and a cost", () => {
-    const base = phenotype({
-      aggression: 25,
-      mobility: 25,
-      metabolism: 25,
-      reproduction: 25,
-    })
+    const base = phenotype(strain({}))
     const fierce = phenotype({ ...predator, aggression: 55, metabolism: 5 })
     expect(fierce.damage).toBeGreaterThan(base.damage)
     expect(fierce.basalBurn).toBeGreaterThan(base.basalBurn)
@@ -184,6 +141,7 @@ describe("reproduction", () => {
     const world = arena()
     const parent = add(world, "player", colonizer, { x: 400, y: 300 }, 100)
     parent.reproduceCooldown = 0
+    const before = parent.energy
     advanceWorld(world, TUNING.tick)
 
     const child = world.organisms.find((o) => o.parentId === parent.id)
@@ -197,7 +155,7 @@ describe("reproduction", () => {
     )
     expect(drift).toBeLessThanOrEqual(TUNING.mutationStep * 2)
     // Parent lost the child's energy, the overhead and less than one tick of burn.
-    const spent = 100 - parent.energy - child.energy
+    const spent = before - parent.energy - child.energy
     expect(spent).toBeGreaterThanOrEqual(TUNING.reproduction.overhead)
     expect(spent).toBeLessThan(TUNING.reproduction.overhead + 1)
     expect(parent.reproduceCooldown).toBeGreaterThan(0)
@@ -226,6 +184,7 @@ describe("reproduction", () => {
         160,
       )
     for (const o of world.organisms) o.reproduceCooldown = 0
+    const caps = limitsFor(3)
     let peak = 0
     for (let i = 0; i < 30 * 30; i++) {
       advanceWorld(world, TUNING.tick)
@@ -233,9 +192,9 @@ describe("reproduction", () => {
       for (const id of ["player", "rival-a", "rival-b"] as const)
         expect(
           world.organisms.filter((o) => o.speciesId === id).length,
-        ).toBeLessThanOrEqual(TUNING.speciesLimit)
+        ).toBeLessThanOrEqual(caps.species)
     }
-    expect(peak).toBeLessThanOrEqual(POPULATION_LIMIT)
+    expect(peak).toBeLessThanOrEqual(caps.total)
   })
 })
 
@@ -368,16 +327,20 @@ describe("diet and swarm tactics", () => {
 
 describe("steering", () => {
   it("is drawn by attract pheromones and pushed by repel pheromones", () => {
-    const distanceAfter = (mode: "attract" | "repel") => {
-      const world = arena()
+    const signal = { x: 460, y: 300 }
+    const distanceAfter = (seed: number, mode: "attract" | "repel") => {
+      const world = arena(classicConfig(seed))
       const o = add(world, "player", survivor, { x: 400, y: 300 }, 150)
-      const signal = { x: 460, y: 300 }
       placePheromone(world, "player", signal, mode, 120, 10)
       ticks(world, 60)
       return Math.hypot(o.position.x - signal.x, o.position.y - signal.y)
     }
-    expect(distanceAfter("attract")).toBeLessThan(25)
-    expect(distanceAfter("repel")).toBeGreaterThan(100)
+    const seeds = [1, 2, 3, 4, 5, 6, 7, 8]
+    for (const seed of seeds)
+      expect(distanceAfter(seed, "attract")).toBeLessThan(25)
+    // A repelled cell still wanders, so one path says little.
+    const fled = seeds.map((seed) => distanceAfter(seed, "repel"))
+    expect(fled.reduce((a, b) => a + b) / seeds.length).toBeGreaterThan(100)
   })
 
   it("ignores another species' pheromones", () => {
