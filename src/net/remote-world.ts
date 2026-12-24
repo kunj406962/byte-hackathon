@@ -23,6 +23,8 @@ const DELAY_TICKS = 5
 const SNAP_TICKS = 45
 const MAX_EXTRAPOLATION = 4
 const GHOST_MS = 1500
+/** A hidden tab draws nothing, so frames beyond this are applied instead of piling up. */
+const MAX_QUEUED = 30
 
 interface Tracked {
   organism: Organism
@@ -72,7 +74,10 @@ export class RemoteWorld {
       this.apply(frame)
       this.ready = true
       this.playTick = frame.tick
-    } else this.queue.push(frame)
+    } else {
+      this.queue.push(frame)
+      if (this.queue.length > MAX_QUEUED) this.apply(this.queue.shift()!)
+    }
     return true
   }
 

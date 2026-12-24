@@ -124,7 +124,11 @@ interface Colony {
   regeneration: number
   migration: Effect | null
   stance: (typeof STANCES)["balanced"]
+  /** Hostile toxin and every hazard, from its first warning. */
+  dangers: Danger[]
 }
+
+type Danger = Pick<Hazard, "position" | "radius" | "strength">
 
 interface Tick {
   world: WorldState
@@ -168,8 +172,16 @@ function readColonies(world: WorldState) {
       regeneration: 0,
       migration: null,
       stance: STANCES[species.stance],
+      dangers: [...world.hazards],
     }
   for (const effect of world.effects) {
+    if (effect.kind === "toxic-bloom" && effect.position) {
+      const team = colonies[effect.speciesId ?? ""]?.team
+      const { position, strength, radius = 60 } = effect
+      for (const colony of Object.values(colonies))
+        if (colony.team !== team)
+          colony.dangers.push({ position, strength, radius })
+    }
     const colony = effect.speciesId ? colonies[effect.speciesId] : undefined
     if (!colony) continue
     if (effect.kind === "bloodlust") colony.bloodlust = effect.strength
@@ -256,6 +268,15 @@ function exposure(world: WorldState, o: Organism, traits: Traits) {
   return clamp(1 - traits.resist - adapted, 0.1, 1.4)
 }
 
+/** 0 to 1: how badly a cell wants out of a zone. Harm it can heal as fast as it takes is ignored. */
+function dread(world: WorldState, o: Organism, traits: Traits, zone: Danger) {
+  const harm = zone.strength * exposure(world, o, traits) - TUNING.health.regen
+  return clamp(harm / TUNING.danger.panic, 0, 1)
+}
+
+const inZone = (p: Point, zone: Danger) =>
+  dist2(p, zone.position) < zone.radius ** 2
+
 function decide(t: Tick, o: Organism) {
   const { world, organisms } = t
   const colony = t.colonies[o.speciesId]!
@@ -269,15 +290,20 @@ function decide(t: Tick, o: Organism) {
   const range = traits.range * t.biome.visibility
   const range2 = range * range
   const { x, y } = o.position
+  const hunger = 1 - o.energy / traits.maxEnergy
+  // The hungrier a cell is, the worse the ground it will feed on.
+  const forbidding = colony.dangers.filter(
+    (zone) => dread(world, o, traits, zone) > hunger,
+  )
   let food: Nutrient | null = null
   let foodD2 = range2
   t.food.near(x, y, range, (index) => {
     const n = world.nutrients[index]!
     const d2 = dist2(o.position, n.position)
-    if (d2 < foodD2 && n.energy > 0) {
-      foodD2 = d2
-      food = n
-    }
+    if (d2 >= foodD2 || n.energy <= 0) return
+    for (const zone of forbidding) if (inZone(n.position, zone)) return
+    foodD2 = d2
+    food = n
   })
   let enemy: Organism | null = null
   let enemyD2 = range2
@@ -335,7 +361,6 @@ function decide(t: Tick, o: Organism) {
   const meal = food as Nutrient | null
   const foe = enemy as Organism | null
   const { bloodlust, stance, migration } = colony
-  const hunger = 1 - o.energy / traits.maxEnergy
   const wounded = o.health / traits.maxHealth < 0.35
   // Relative strength: my damage × (my health + half my visible friends') vs all visible enemies.
   const power = traits.damage * (1 + bloodlust) * (o.health + allyHealth * 0.5)
@@ -512,6 +537,25 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
     dy += (p.position.y - o.position.y) * w
   }
 
+  // Out of poison and away from ground about to erupt, unless the meal there was worth it.
+  let alarm = 0
+  for (const zone of colony.dangers) {
+    const { margin, push: urge } = TUNING.danger
+    const ox = o.position.x - zone.position.x
+    const oy = o.position.y - zone.position.y
+    const reach = zone.radius + margin
+    const d2 = ox * ox + oy * oy
+    if (d2 >= reach * reach || d2 === 0) continue
+    if (o.behavior === "forage" && target && inZone(target, zone)) continue
+    const d = Math.sqrt(d2)
+    const fear =
+      dread(world, o, traits, zone) *
+      Math.min(1, 1 - (d - zone.radius) / margin)
+    alarm = Math.max(alarm, fear)
+    dx += (ox / d) * urge * fear
+    dy += (oy / d) * urge * fear
+  }
+
   // Soft walls: the rim and every obstacle push back before contact.
   const rx = o.position.x - dish
   const ry = o.position.y - dish
@@ -556,7 +600,7 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
           ? TUNING.biofilm.ownSpeed
           : TUNING.biofilm.enemySpeed
   const len = Math.hypot(dx, dy) || 1
-  const speed = maxSpeed * THROTTLE[o.behavior]
+  const speed = maxSpeed * Math.max(THROTTLE[o.behavior], alarm)
   let dvx = (dx / len) * speed - o.velocity.x
   let dvy = (dy / len) * speed - o.velocity.y
   const dv = Math.hypot(dvx, dvy)

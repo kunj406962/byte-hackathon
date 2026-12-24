@@ -116,6 +116,8 @@ export const TUNING = {
     wanderTurn: 9,
     edge: 30,
   },
+  // A zone costing `panic` health per second beyond natural healing is fled at any price.
+  danger: { panic: 8, margin: 24, push: 3 },
   // recruit: an attract marker is smelled arena-wide (beyond any diagonal), so a click anywhere
   // rallies the colony. At 320 px a far click moved nothing (504 vs 508 px control); at 1000 the colony
   // closes to 267 px in 16 s with no starvation. Rivals never place attract markers.

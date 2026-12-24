@@ -61,6 +61,15 @@ interface Match {
   waiting: Map<TacticalAction, { player: Player; n: number }>
 }
 
+export interface RoomOptions {
+  ranked?: boolean
+  /** Made by matchmaking: nobody hosts until the first match is over. */
+  matched?: boolean
+  countdownMs?: number
+  /** Matchmade players left behind when someone quits before the start. */
+  requeue?: (players: Player[]) => void
+}
+
 export type Refusal = { code: "room-full" | "not-allowed"; text: string } | null
 const no = (text: string): Refusal => ({ code: "not-allowed", text })
 
@@ -68,22 +77,22 @@ export class Room {
   phase: RoomView["phase"] = "lobby"
   readonly spectators = new Set<Player>()
   seats: Seat[]
-  /** Since when nobody has been connected, for cleanup. */
-  emptySince: number | null = null
   private host: Player | null = null
   private startsAt = 0
   private nextCount = 0
   private match: Match | null = null
 
+  readonly ranked: boolean
+  private matched: boolean
+
   constructor(
     readonly code: string,
     public settings: RoomSettings,
     private readonly store: Store,
-    readonly ranked = false,
-    private matched = false,
-    /** Matchmade players left behind when someone quits before the start. */
-    private readonly requeue: (players: Player[]) => void = () => {},
+    private readonly options: RoomOptions = {},
   ) {
+    this.ranked = options.ranked ?? false
+    this.matched = options.matched ?? false
     this.seats = Array.from({ length: settings.size }, () => ({ kind: "open" }))
   }
 
@@ -94,6 +103,10 @@ export class Room {
   }
   private get everyone(): Player[] {
     return [...this.humans, ...this.spectators]
+  }
+  /** Whether anyone is connected right now. */
+  get attended() {
+    return this.everyone.some((player) => player.connected)
   }
   get playing() {
     return this.phase === "playing"
@@ -112,7 +125,6 @@ export class Room {
       this.host ??= player
     }
     player.room = this
-    this.emptySince = null
     if (this.match && this.phase === "playing") this.sendMatch(player)
     this.announce()
     return null
@@ -150,7 +162,6 @@ export class Room {
   }
 
   returned(player: Player) {
-    this.emptySince = null
     if (this.match && this.phase === "playing") {
       if (this.match.covered.delete(player))
         this.control(this.match.colonies.get(player)!, "human")
@@ -273,7 +284,8 @@ export class Room {
     this.phase = "countdown"
     this.startsAt =
       performance.now() +
-      (this.matched ? MATCHED_COUNTDOWN_MS : LOBBY_COUNTDOWN_MS)
+      (this.options.countdownMs ??
+        (this.matched ? MATCHED_COUNTDOWN_MS : LOBBY_COUNTDOWN_MS))
   }
 
   private cancelCountdown(cause: Player) {
@@ -282,7 +294,7 @@ export class Room {
     const others = this.everyone.filter((player) => player !== cause)
     for (const player of others)
       player.notice("room-closed", `${cause.name} left before the start.`)
-    if (this.matched) this.requeue(others)
+    if (this.matched) this.options.requeue?.(others)
   }
 
   private freshPersonality(): Personality {

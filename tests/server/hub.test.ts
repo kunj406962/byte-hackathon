@@ -1,110 +1,29 @@
 // @vitest-environment node
-import { createServer, type Server } from "node:http"
-import type { AddressInfo } from "node:net"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import WebSocket from "ws"
-
-import { Hub, type HubOptions } from "../../server/hub"
 import { MemoryStore } from "../../server/store"
-import type { NetClient } from "../../src/app/contracts"
-import { createNetClient } from "../../src/net/client"
 import {
   CLOSE,
   DEFAULT_SETTINGS,
   PROTOCOL_VERSION,
   type ServerMessage,
 } from "../../src/net/protocol"
-
-let hub: Hub
-let server: Server
-let url: string
-let clients: NetClient[] = []
-let sockets: WebSocket[] = []
-
-async function serve(options: Partial<HubOptions> = {}) {
-  hub = new Hub({
-    secret: "x".repeat(32),
-    store: new MemoryStore(),
-    origins: null,
-    trustProxy: false,
-    maxRooms: 10,
-    maxConnections: 50,
-    ...options,
-  })
-  server = createServer()
-  server.on("upgrade", (request, socket, head) => {
-    const status = hub.refuse(request)
-    if (status !== null) {
-      socket.end(`HTTP/1.1 ${status} Refused\r\n\r\n`)
-      return
-    }
-    hub.wss.handleUpgrade(request, socket, head, (ws) =>
-      hub.accept(ws, request),
-    )
-  })
-  hub.start()
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
-  url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/ws`
-}
-
-/** The real browser client; storage is per client so each one is its own person. */
-function join(name: string, storage = new Map<string, string>()): NetClient {
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => storage.set(key, value),
-  })
-  const client = createNetClient(url)
-  client.connect(name)
-  clients.push(client)
-  return client
-}
-
-const until = (check: () => unknown, timeout = 5000) =>
-  vi.waitFor(
-    () => {
-      if (!check()) throw new Error(`Still waiting for ${check}`)
-    },
-    { timeout, interval: 10 },
-  )
-
-const online = (client: NetClient) =>
-  until(() => client.state.status === "online" && client.state.me)
-
-/** A bare socket for misbehaving on purpose. */
-async function raw(origin?: string) {
-  const socket = new WebSocket(url, origin ? { origin } : {})
-  sockets.push(socket)
-  const messages: ServerMessage[] = []
-  let closed: number | null = null
-  socket.on("message", (data, binary) => {
-    if (!binary) messages.push(JSON.parse(data.toString()) as ServerMessage)
-  })
-  socket.on("close", (code) => (closed = code))
-  await new Promise((done, fail) => {
-    socket.on("open", done)
-    socket.on("error", fail)
-  })
-  return {
-    socket,
-    messages,
-    send: (value: unknown) => socket.send(JSON.stringify(value)),
-    closed: () => closed,
-  }
-}
+import {
+  hub,
+  join,
+  online,
+  raw,
+  see,
+  serve,
+  shutDown,
+  startMatch,
+  until,
+} from "./live"
 
 beforeEach(() => {
   process.env.LOG_LEVEL = "silent"
 })
-afterEach(async () => {
-  clients.forEach((client) => client.disconnect())
-  sockets.forEach((socket) => socket.terminate())
-  clients = []
-  sockets = []
-  await hub.stop(0)
-  server.close()
-  vi.unstubAllGlobals()
-})
+afterEach(shutDown)
 
 describe("connecting", () => {
   it("greets a guest and measures latency", async () => {
@@ -149,6 +68,15 @@ describe("connecting", () => {
     await until(() => huge.closed() === 1009)
   })
 
+  it("lets people play while the database is down", async () => {
+    const store = new MemoryStore()
+    store.rating = () => Promise.reject(new Error("down"))
+    await serve({ store })
+    const ann = join("Ann")
+    await online(ann)
+    expect(ann.state.me).toMatchObject({ rating: 1000 })
+  })
+
   it("limits connections in total and per address", async () => {
     await serve({ maxConnections: 2 })
     await raw()
@@ -161,29 +89,15 @@ describe("playing together", () => {
   it("runs a private match between two clients and survives a reconnect", async () => {
     await serve()
     const storage = new Map<string, string>()
-    const ann = join("Ann", storage)
+    const ann = join("Ann", { storage })
     await online(ann)
     const ben = join("Ben")
     await online(ben)
 
-    ann.createRoom({ ...DEFAULT_SETTINGS, size: 2, fillWithAi: false })
-    await until(() => ann.state.room)
-    ben.joinRoom(ann.state.room!.code.toLowerCase())
-    await until(() => ann.state.room!.seats.every((s) => s.kind === "human"))
-    ben.setReady(true)
-    await until(() =>
-      ann.state.room!.seats.some((s) => s.kind === "human" && s.ready),
-    )
-    ann.startMatch()
-    await until(() => ann.session && ben.session, 8000)
+    await startMatch(ann, ben)
     const mine = ann.session!.viewerId!
     expect(ben.session!.viewerId).not.toBe(mine)
 
-    const see = (client: NetClient) => {
-      client.session!.advance!(0)
-      return client.session!.world()
-    }
-    await until(() => see(ann).tick > 10 && see(ben).tick > 10)
     ann.session!.send({
       type: "PLACE_PHEROMONE",
       speciesId: mine,
@@ -196,7 +110,7 @@ describe("playing together", () => {
     expect(see(ben).pheromones[0]!.position).toEqual({ x: 350, y: 420 })
 
     const before = see(ann).tick
-    const again = join("Ann", storage)
+    const again = join("Ann", { storage })
     await until(() => again.session?.viewerId === mine)
     await until(() => see(again).tick > before)
     // The old tab is told, not left hanging.
@@ -226,7 +140,7 @@ describe("playing together", () => {
 
 describe("matchmaking", () => {
   it("pairs two duellists and reports the real queue length meanwhile", async () => {
-    await serve()
+    await serve({ countdownMs: 5000 })
     const ann = join("Ann")
     await online(ann)
     ann.enterQueue("duel")

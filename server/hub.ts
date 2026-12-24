@@ -17,8 +17,8 @@ import {
 import { Bucket } from "./limits"
 import { log } from "./log"
 import { Player } from "./player"
-import { ratingWindow } from "./rating"
-import { type Refusal, Room } from "./room"
+import { ratingWindow, START_RATING } from "./rating"
+import { type Refusal, Room, type RoomOptions } from "./room"
 import type { Store } from "./store"
 import { Tokens } from "./tokens"
 
@@ -33,6 +33,8 @@ export interface HubOptions {
   maxConnections: number
   /** Several people can share one address, but not hundreds. */
   maxPerAddress?: number
+  /** Time between everyone being ready and the start. */
+  countdownMs?: number
 }
 
 type Mode = QueueView["mode"]
@@ -222,13 +224,12 @@ export class Hub {
     const known = message.token ? this.tokens.verify(message.token) : null
     const { id, token } = this.tokens.issue(known ?? undefined)
     const name = message.name || `Culture ${randomInt(100, 1000)}`
-    let rating: number
+    let rating = START_RATING
     try {
       rating = await this.options.store.rating(id)
     } catch (error) {
-      log("error", "player.load-failed", { error: String(error) })
-      socket.close(1011, "Try again")
-      return
+      // Playing matters more than showing the right number; results still add up when saved.
+      log("error", "rating.load-failed", { error: String(error) })
     }
     if (socket.readyState !== 1) return
 
@@ -286,7 +287,10 @@ export class Hub {
     const now = performance.now()
     for (const player of this.players.values()) {
       if (player.lostAt === null) continue
-      const keep = player.room?.playing ? KEEP_IN_MATCH_MS : KEEP_IN_LOBBY_MS
+      const { room } = player
+      // A match nobody is watching is not worth simulating for long.
+      const keep =
+        room?.playing && room.attended ? KEEP_IN_MATCH_MS : KEEP_IN_LOBBY_MS
       if (now - player.lostAt < keep) continue
       player.room?.leave(player)
       this.players.delete(player.id)
@@ -446,8 +450,7 @@ export class Hub {
   private createRoom(
     player: Player,
     settings: RoomSettings,
-    ranked = false,
-    matched = false,
+    options: RoomOptions = {},
   ): Room | null {
     if (this.draining) {
       this.refuseNew(player)
@@ -467,14 +470,11 @@ export class Hub {
         () => ROOM_LETTERS[randomInt(ROOM_LETTERS.length)],
       ).join("")
     while (this.rooms.has(code))
-    const room = new Room(
-      code,
-      sized(settings),
-      this.options.store,
-      ranked,
-      matched,
-      (players) => this.requeue(room, players),
-    )
+    const room = new Room(code, sized(settings), this.options.store, {
+      ...options,
+      countdownMs: this.options.countdownMs,
+      requeue: (players) => this.requeue(room, players),
+    })
     this.rooms.set(code, room)
     return room
   }
@@ -539,12 +539,10 @@ export class Hub {
       biome: BIOME_IDS[randomInt(BIOME_IDS.length)]!,
       fillWithAi: mode !== "duel",
     }
-    const room = this.createRoom(
-      tickets[0]!.player,
-      settings,
-      mode === "duel",
-      true,
-    )
+    const room = this.createRoom(tickets[0]!.player, settings, {
+      ranked: mode === "duel",
+      matched: true,
+    })
     if (!room) {
       for (const { player } of tickets) {
         this.unqueue(player)
