@@ -430,7 +430,9 @@ export function createMatch(ui: Ui) {
     if (!live || live.info.mode === "ambient") return false
     const { session, observer, followId } = live
     const world = session.world()
-    const fresh = observer.observe(world, followId, now)
+    const id = viewer()
+    // Watchers get the news in the third person.
+    const fresh = observer.observe(world, id, now)
     if (fresh.length) ui.sound.events(fresh, followId)
     if (live.end) return false
     if (world.match.phase === "finished" && session.mode !== "replay") {
@@ -440,12 +442,11 @@ export function createMatch(ui: Ui) {
     if (now - drawnAt < HUD_MS) return false
     drawnAt = now
     const before = observer.feed.at(-1)?.id ?? -1
-    live.population = observer.survey(world, followId, now)
+    live.population = observer.survey(world, id, now)
     for (const item of observer.feed)
       if (item.important && item.id > before) ui.announce(item.text)
     if (live.hint && live.hint.until < now) live.hint = null
     live.tutorial?.check(session, world)
-    const id = viewer()
     if (id) {
       const { dna } = world.species[id]!
       if (live.lastDna !== null && dna !== live.lastDna)
@@ -457,7 +458,7 @@ export function createMatch(ui: Ui) {
   }
 
   function banner() {
-    const { session, info } = live!
+    const { session } = live!
     const net = services.net?.state
     if (session.mode === "online" && net && net.status !== "online")
       return html`<p class="banner bad" role="alert">
@@ -486,7 +487,9 @@ export function createMatch(ui: Ui) {
         <button type="button" class="primary" @click=${onPause}>Resume</button>
       </p>`
     if (watching() && session.mode === "online")
-      return html`<p class="banner quiet-banner">Watching ${info.title}</p>`
+      return html`<p class="banner quiet-banner">
+        Watching live. Only the players give commands.
+      </p>`
     return nothing
   }
 

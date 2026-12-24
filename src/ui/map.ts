@@ -8,6 +8,7 @@ import { createMatchWorld, spawnPoints } from "@/core/world"
 
 import type { Ui } from "./context"
 import { lineColor } from "./parts"
+import { plural } from "./text"
 
 type Terrain = Pick<WorldState, "arena" | "obstacles" | "hotspots" | "hazards">
 
@@ -35,7 +36,7 @@ export function dishMap(ui: Ui, config: MatchConfig) {
   const biome = BIOMES[config.biome]
   const parts = [
     `${config.colonies.length} colonies`,
-    hotspots.length && `${hotspots.length} feeding grounds`,
+    hotspots.length && plural(hotspots.length, "feeding ground"),
     obstacles.length && `${obstacles.length} obstacles`,
     hazards.length && `${hazards.length} poison pools`,
     biome.current.kind !== "none" && "a drifting current",

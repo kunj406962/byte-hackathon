@@ -180,7 +180,9 @@ export function standings(
       <i class="swatch" aria-hidden="true"></i>
       <span class="who"
         ><span>${c.name}</span>${
-          c.id === viewerId ? html`<span class="tag">You</span>` : nothing
+          c.id === viewerId && c.name !== "You"
+            ? html`<span class="tag">You</span>`
+            : nothing
         }</span
       >
       <strong>${count}</strong>

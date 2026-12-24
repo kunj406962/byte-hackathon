@@ -267,7 +267,7 @@ select:disabled {
   border-color: var(--hair);
 }
 
-input:invalid {
+input:user-invalid {
   border-color: var(--harm);
 }
 
@@ -491,9 +491,9 @@ input[type="range"]::-moz-range-thumb {
   background:
     radial-gradient(
       circle at 100% 0,
-      transparent 0 calc(30rem - 1px),
-      var(--hair) calc(30rem - 1px) 30rem,
-      transparent 30rem
+      transparent 0 calc(14rem - 1px),
+      var(--hair) calc(14rem - 1px) 14rem,
+      transparent 14rem
     ),
     radial-gradient(60rem 40rem at 100% 0, rgb(12 34 38 / 0.7), transparent),
     var(--water);
@@ -758,8 +758,6 @@ body[data-page="home"] #canvas {
 }
 
 .setup-side {
-  position: sticky;
-  top: 1.5rem;
   display: grid;
   gap: 1.1rem;
 }
@@ -767,7 +765,7 @@ body[data-page="home"] #canvas {
 .dish-map svg {
   display: block;
   width: 100%;
-  max-height: 17rem;
+  max-height: 13rem;
 }
 
 .dish-map figcaption {
@@ -870,10 +868,22 @@ body[data-page="home"] #canvas {
   max-width: 100%;
 }
 
+/* The start button never leaves the screen, whatever is being chosen. */
+.setup-go {
+  position: sticky;
+  bottom: 0;
+  padding: 1rem 0;
+  background: linear-gradient(transparent, var(--water) 1rem);
+}
+
 .setup-go button {
   width: 100%;
   min-height: 3.2rem;
   font-size: 1.1rem;
+}
+
+.page[data-page="challenges"] .strain-picker {
+  max-width: 28rem;
 }
 
 .challenges {
@@ -948,8 +958,23 @@ body[data-page="home"] #canvas {
 
 .lab {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.95fr);
-  gap: 3rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 3rem 4rem;
+}
+
+.lab-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  align-content: start;
+  gap: 0 2.5rem;
+}
+
+.lab-body h2 {
+  grid-column: 1 / -1;
+}
+
+.lab-traits {
+  grid-column: 1 / -1;
 }
 
 .lab h2,
@@ -1048,7 +1073,8 @@ body[data-page="home"] #canvas {
   display: grid;
   place-items: center;
   aspect-ratio: 1;
-  max-width: 19rem;
+  width: 100%;
+  max-width: 24rem;
   margin: 0 auto 1.25rem;
   border-radius: 50%;
   background:
@@ -1062,6 +1088,7 @@ body[data-page="home"] #canvas {
 
 .traits {
   display: grid;
+  align-content: start;
   gap: 0.35rem;
 }
 
@@ -1091,6 +1118,7 @@ body[data-page="home"] #canvas {
 }
 
 .extras {
+  grid-column: 2;
   display: grid;
   gap: 0.3rem;
   margin-top: 0.9rem;
@@ -1099,12 +1127,14 @@ body[data-page="home"] #canvas {
 
 .adaptations {
   display: grid;
-  gap: 1rem;
-  margin-top: 0.9rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.5rem 2rem;
+  margin-top: 1.1rem;
 }
 
 .adaptation {
   display: grid;
+  align-content: start;
   grid-template-columns: 1fr auto;
   gap: 0 0.8rem;
   padding-left: 0.9rem;
@@ -1181,6 +1211,10 @@ body[data-page="home"] #canvas {
 
 .slots .empty {
   border-style: dashed;
+}
+
+.lab-abilities > .muted {
+  margin-bottom: 1rem;
 }
 
 .lab-abilities > .hint {
@@ -1408,6 +1442,7 @@ body[data-page="home"] #canvas {
   display: grid;
   grid-template-columns: 1.5rem minmax(0, 1fr) auto;
   align-items: center;
+  align-content: center;
   gap: 0 0.75rem;
   min-height: 3.6rem;
   padding: 0.5rem 0;
@@ -1499,7 +1534,8 @@ thead th {
 
 tbody th,
 thead th:first-child,
-.leaders th {
+.leaders thead th:nth-child(2),
+.leaders td:first-child {
   text-align: left;
 }
 
@@ -1705,6 +1741,16 @@ tr.mine th {
 
 .keys button[aria-pressed="true"] {
   border-color: var(--life);
+}
+
+.help {
+  display: block;
+  columns: 2;
+}
+
+.help section {
+  margin-bottom: 3rem;
+  break-inside: avoid;
 }
 
 .help section > p {
@@ -2502,7 +2548,7 @@ tr.mine th {
   padding: 1rem 1.5rem 2rem;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: rgb(5 11 14 / 0.97);
+  background: #050c0f;
   box-shadow: -1px 0 var(--line);
   animation: slide 200ms var(--ease);
 }
@@ -2732,7 +2778,7 @@ li:not([style*="--depth:0"]) > .tree-name::before {
 }
 
 body[data-page="results"] #canvas {
-  opacity: 0.16;
+  opacity: 0.1;
 }
 
 .verdict {
@@ -2860,12 +2906,8 @@ body[data-page="results"] #canvas {
 /* ---------- medium screens ---------- */
 
 @media (max-width: 1100px) {
-  .lab {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .lab-traits {
-    grid-column: 1 / -1;
+  .lab-body {
+    display: block;
   }
 
   .adaptations {
@@ -2947,14 +2989,14 @@ body[data-page="results"] #canvas {
     gap: 2rem;
   }
 
-  .setup-side {
-    position: static;
+  .page:has(.setup-go) {
+    padding-bottom: 7rem;
   }
 
   .setup-go {
-    position: sticky;
-    bottom: 0;
-    margin: 0 -1.25rem;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 2;
     padding: 0.75rem 1.25rem calc(0.75rem + env(safe-area-inset-bottom));
     background: linear-gradient(transparent, var(--water) 25%);
   }
@@ -2974,7 +3016,12 @@ body[data-page="results"] #canvas {
     align-items: start;
   }
 
+  .page {
+    background: var(--water);
+  }
+
   .home {
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(34vh, 1fr) auto auto auto;
     gap: 1.5rem;
     background: linear-gradient(
@@ -2990,7 +3037,7 @@ body[data-page="results"] #canvas {
   }
 
   .home h1 {
-    font-size: 25.5vw;
+    font-size: 23.4vw;
   }
 
   .home-play .button {
@@ -3078,7 +3125,8 @@ body[data-page="results"] #canvas {
     grid-row: 1 / span 2;
   }
 
-  .keys {
+  .keys,
+  .help {
     columns: 1;
   }
 
@@ -3176,8 +3224,11 @@ body[data-page="results"] #canvas {
 
   .hud-banner {
     top: auto;
-    bottom: calc(11.2rem + env(safe-area-inset-bottom));
-    width: calc(100vw - 2 * var(--edge));
+    bottom: calc(10.8rem + env(safe-area-inset-bottom));
+    left: var(--edge);
+    justify-items: start;
+    width: calc(100vw - 2 * var(--edge) - 5.6rem);
+    transform: none;
   }
 
   .hud-right {
@@ -3187,6 +3238,29 @@ body[data-page="results"] #canvas {
     bottom: calc(10.8rem + env(safe-area-inset-bottom));
     width: auto;
     gap: 0.5rem;
+  }
+
+  .hud[data-mode="replay"] .hud-right {
+    bottom: calc(12.4rem + env(safe-area-inset-bottom));
+  }
+
+  /* Your colony starts at the bottom, so lessons go to the top. */
+  .hud-banner:has(.tutorial) {
+    top: calc(6.6rem + env(safe-area-inset-top));
+    bottom: auto;
+    width: calc(100vw - 2 * var(--edge));
+  }
+
+  .hud:has(.tutorial) .feed {
+    display: none;
+  }
+
+  .tutorial {
+    padding: 0.7rem 0.9rem;
+  }
+
+  .dna em {
+    top: -1.3rem;
   }
 
   .minimap {
@@ -3228,6 +3302,11 @@ body[data-page="results"] #canvas {
 
   .inspector {
     max-height: 38vh;
+  }
+
+  /* A mutation offer runs out; reading a cell can wait. */
+  .hud-right:has(.offer) .inspector {
+    display: none;
   }
 
   .dock {

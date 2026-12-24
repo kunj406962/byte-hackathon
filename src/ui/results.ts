@@ -4,14 +4,16 @@ import { nothing } from "lit-html"
 
 import { TUNING } from "@/core/constants"
 import type { HistorySample } from "@/core/types"
-import { ACHIEVEMENTS } from "@/progress/unlocks"
+import { ABILITY_IDS } from "@/gameplay/tuning"
+import { ABILITY_LEVELS, ACHIEVEMENTS } from "@/progress/unlocks"
 
 import type { MatchInfo, Ui } from "./context"
 import { cladeTree, dnaChart, geneRows, populationChart } from "./evolution"
 import { icon } from "./icons"
 import { lineColor, swatch } from "./parts"
 import type { Report } from "./report"
-import { clock, plural, signed } from "./text"
+import { href } from "./routes"
+import { ABILITY_TEXT, clock, signed } from "./text"
 
 export interface ResultsState {
   report: Report
@@ -75,6 +77,7 @@ function table(history: readonly HistorySample[], rows: Report["rows"]) {
 export function resultsView(ui: Ui, state: ResultsState, act: ResultsActions) {
   const { report, info, reward, replay } = state
   const { level } = ui.services.progress
+  const opened = ABILITY_IDS.filter((id) => ABILITY_LEVELS[id] === level.value)
   const focus = report.rows.find((row) => row.id === report.focusId)!
   const second = report.rows.find((row) => row.id !== report.rows[0]!.id)
   return html`
@@ -163,6 +166,16 @@ export function resultsView(ui: Ui, state: ResultsState, act: ResultsActions) {
                   ${state.ratingChange === null ? "" : `Rating ${signed(state.ratingChange)}.`}
                 </p>
                 ${
+                  reward.levelUp && opened.length
+                    ? html`<p>
+                        New for your loadout:
+                        ${opened.map((id) => ABILITY_TEXT[id].name).join(", ")}.
+                        Add it in the
+                        <a href=${href({ page: "lab" })}>genome lab</a>.
+                      </p>`
+                    : nothing
+                }
+                ${
                   reward.achievements.length
                     ? html`<ul>
                         ${reward.achievements.map((id) => {
@@ -206,7 +219,9 @@ export function resultsView(ui: Ui, state: ResultsState, act: ResultsActions) {
                   html`<tr class=${row.mine ? "mine" : ""}>
                     <th scope="row">
                       ${swatch(ui, row.color)}${row.name}${
-                        row.mine ? html` <span class="tag">You</span>` : nothing
+                        row.mine && row.name !== "You"
+                          ? html` <span class="tag">You</span>`
+                          : nothing
                       }${
                         report.teams
                           ? html` <span class="muted"
@@ -251,8 +266,7 @@ export function resultsView(ui: Ui, state: ResultsState, act: ResultsActions) {
 
       <section class="lines" aria-labelledby="lines-title">
         <h2 id="lines-title">
-          ${plural(report.clades.filter((c) => c.speciesId === report.focusId).length, "branch", "branches")}
-          of ${focus.name}
+          ${focus.mine ? "Your branches" : `Branches of ${focus.name}`}
         </h2>
         ${cladeTree(
           report.clades,
