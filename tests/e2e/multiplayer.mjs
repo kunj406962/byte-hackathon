@@ -63,9 +63,10 @@ const problems = []
 const people = new Map()
 
 /** One person: their own browser context, storage and errors. */
-async function person(name, { path = "#/online", viewport } = {}) {
+async function visit(name, path = "", options = {}) {
   const context = await browser.newContext({
-    viewport: viewport ?? { width: 1280, height: 800 },
+    viewport: { width: 1280, height: 800 },
+    ...options,
   })
   const page = await context.newPage()
   people.set(name, page)
@@ -77,9 +78,21 @@ async function person(name, { path = "#/online", viewport } = {}) {
       problems.push(`${name}: ${message.text()}`)
   })
   await page.goto(`${url}/${path}`)
+  return page
+}
+
+async function person(name, { path = "#/online" } = {}) {
+  const page = await visit(name, path)
   await page.getByLabel("Name other players see").fill(name)
   await page.getByRole("button", { name: /Go online|Join room/ }).click()
   return page
+}
+
+const PHONE = {
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
 }
 
 const button = (page, name) => page.getByRole("button", { name })
@@ -226,6 +239,75 @@ const scenarios = {
     await playing(solo)
     await moving(solo)
   },
+
+  async tutorial() {
+    const page = await visit("New")
+    await button(page, "New here? Take the tutorial").click()
+    const lesson = page.getByRole("region", { name: "Tutorial" })
+    const step = (title) =>
+      lesson.getByRole("heading", { name: title }).waitFor()
+    await step("Call your colony")
+    await page.mouse.click(640, 420)
+    await step("Let them eat")
+    await shot(page, "tutorial")
+    await lesson
+      .getByRole("heading", { name: "Look closer" })
+      .waitFor({ timeout: 45_000 })
+    await button(page, "Read a cell").click()
+    // Find one of the cells the way a person would: by trying.
+    const reading = page.getByRole("region", { name: "Organism" })
+    for (let y = 620; y > 200 && !(await reading.count()); y -= 24)
+      for (let x = 500; x < 800 && !(await reading.count()); x += 24)
+        await page.mouse.click(x, y)
+    await step("Set a stance")
+    await button(page, "Forage").click()
+    await step("Spend DNA")
+    await button(page, /Mitosis/).click()
+    await step("Steer evolution")
+    await button(page, /Evolve/).click()
+    await page.locator(".offer button").first().click()
+    await step("You are ready")
+    await shot(page, "tutorial-done")
+    await button(page, "Set up a match").click()
+    await page.getByRole("heading", { name: "Solo match" }).waitFor()
+  },
+
+  async "every screen fits"() {
+    const pages =
+      "play sandbox challenges online lab profile replays settings help"
+    await Promise.all(
+      [
+        ["desktop", { viewport: { width: 1440, height: 900 } }],
+        ["phone", PHONE],
+      ].map(async ([size, options]) => {
+        const page = await visit(size, "", options)
+        for (const name of ["", ...pages.split(" ")]) {
+          await page.goto(`${url}/#/${name}`)
+          await page.getByRole("heading", { level: 1 }).waitFor()
+          await page.waitForTimeout(400)
+          await shot(page, `${size}-${name || "home"}`)
+          const over = await page.evaluate(
+            () => document.documentElement.scrollWidth - innerWidth,
+          )
+          check(over <= 0, `${name || "home"} is ${over}px too wide on ${size}`)
+        }
+      }),
+    )
+  },
+
+  async "phone match by touch"() {
+    const page = await visit("Phone", "#/play", PHONE)
+    await button(page, "Start match").tap()
+    await playing(page)
+    await shot(page, "phone-start")
+    await page.touchscreen.tap(195, 400)
+    await button(page, "Forage").tap()
+    await page.waitForTimeout(15_000)
+    await shot(page, "phone-match")
+    await moving(page)
+    const dock = await page.locator(".dock").boundingBox()
+    check(dock.y + dock.height <= 844, "The dock runs off the screen")
+  },
 }
 
 let failed = 0
@@ -241,9 +323,14 @@ async function run(name) {
     for (const [who, page] of people) await shot(page, `failed-${who}`)
   }
 }
-const [duel, lobby, crowd, alone] = Object.keys(scenarios)
+const [duel, lobby, crowd, alone, ...solo] = Object.keys(scenarios)
 // The last two share the public queues, so they take turns.
-await Promise.all([run(duel), run(lobby), run(alone).then(() => run(crowd))])
+await Promise.all([
+  run(duel),
+  run(lobby),
+  run(alone).then(() => run(crowd)),
+  ...solo.map(run),
+])
 if (stats)
   console.error("server", JSON.stringify(await (await fetch(stats)).json()))
 if (problems.length)

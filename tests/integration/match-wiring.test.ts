@@ -1,4 +1,6 @@
 // The browser half as main.ts wires it: engine, battlefield, input, menus and a real local match.
+import "../ui/jsdom"
+
 import { Engine } from "@inglorious/engine/core/engine.js"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 

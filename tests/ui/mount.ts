@@ -1,30 +1,11 @@
+import "./jsdom"
+
 import { vi } from "vitest"
 
 import type { AppServices } from "@/app/contracts"
 import { createApp } from "@/ui/app"
 
 import { fakeServices } from "./fakes"
-
-// jsdom has the element but not its methods.
-Object.assign(HTMLDialogElement.prototype, {
-  showModal(this: HTMLDialogElement) {
-    this.open = true
-  },
-  close(this: HTMLDialogElement) {
-    this.open = false
-  },
-})
-window.scrollTo = () => {}
-window.matchMedia ??= () => ({ matches: false }) as MediaQueryList
-// Reports once, which is what a browser does for an element that keeps its size.
-window.ResizeObserver ??= class {
-  constructor(private report: () => void) {}
-  observe() {
-    this.report()
-  }
-  unobserve() {}
-  disconnect() {}
-} as unknown as typeof ResizeObserver
 
 let clock = 0
 
