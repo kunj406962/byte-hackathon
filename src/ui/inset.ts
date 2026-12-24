@@ -18,6 +18,7 @@ export function trackInset(view: BattlefieldView) {
       standings && matchMedia(NARROW).matches
         ? standings.getBoundingClientRect().bottom + GAP
         : 0
+    ;(hud as HTMLElement).style.setProperty("--under-standings", `${top}px`)
     view.inset = { top, bottom }
   })
   return (hud: Element | null) => {

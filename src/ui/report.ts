@@ -39,6 +39,8 @@ export interface Report {
   outcome: "win" | "loss" | "draw" | "watched"
   headline: string
   reason: string
+  /** Living cells side by side, or "" when they decided nothing. */
+  score: string
   elapsed: number
   /** Too little happened for graphs or lessons to mean anything. */
   brief: boolean
@@ -268,10 +270,23 @@ export function buildReport(
         generation: stats[id]!.maxGeneration,
       }
     })
-    .sort((a, b) => b.population - a.population)
+    // Winners first: whoever forfeits can still hold the most cells.
+    .sort(
+      (a, b) =>
+        Number(winners.includes(b.id)) - Number(winners.includes(a.id)) ||
+        b.population - a.population,
+    )
+  const sides = new Map<number, number>()
+  for (const { team, population } of rows)
+    sides.set(team, (sides.get(team) ?? 0) + population)
+  const [best, next] = [...sides.values()].sort((a, b) => b - a)
   return {
     outcome,
     headline,
+    score:
+      result.reason === "forfeit" || next === undefined
+        ? ""
+        : `${best} cells to ${next} after ${clock(elapsed)}.`,
     reason:
       result.reason === "forfeit"
         ? quitters.includes(viewerId ?? "")

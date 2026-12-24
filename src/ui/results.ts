@@ -81,19 +81,11 @@ export function resultsView(ui: Ui, state: ResultsState, act: ResultsActions) {
   const words = ratingWords(state.ratingsKept)
   const opened = ABILITY_IDS.filter((id) => ABILITY_LEVELS[id] === level.value)
   const focus = report.rows.find((row) => row.id === report.focusId)!
-  const second = report.rows.find((row) => row.id !== report.rows[0]!.id)
   return html`
     <main class="results" data-outcome=${report.outcome}>
       <header class="verdict">
         <h1 tabindex="-1">${report.headline}</h1>
-        <p>
-          ${report.reason}
-          ${
-            second
-              ? `${report.rows[0]!.population} cells to ${second.population} after ${clock(report.elapsed)}.`
-              : ""
-          }
-        </p>
+        <p>${report.reason} ${report.score}</p>
         ${
           state.challengeMet === null
             ? nothing
@@ -165,8 +157,17 @@ export function resultsView(ui: Ui, state: ResultsState, act: ResultsActions) {
                 <p>
                   +${reward.experience} experience. ${level.into} of
                   ${level.needed} toward level ${level.value + 1}.
-                  ${state.ratingChange === null ? "" : `${words.rating} ${signed(state.ratingChange)}. ${words.note}`}
                 </p>
+                ${
+                  state.ratingChange === null
+                    ? nothing
+                    : html`<p>
+                        <strong
+                          >${words.rating} ${signed(state.ratingChange)}</strong
+                        >
+                        <span class="muted">${words.note}</span>
+                      </p>`
+                }
                 ${
                   reward.levelUp && opened.length
                     ? html`<p>

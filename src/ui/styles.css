@@ -2776,6 +2776,7 @@ li:not([style*="--depth:0"]) > .tree-name::before {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: 3rem 4rem;
+  align-content: start;
   max-width: 82rem;
   min-height: 100dvh;
   margin: 0 auto;
@@ -3312,7 +3313,7 @@ body[data-page="results"] #canvas {
   /* Above the dish: your colony starts at its lower edge. */
   .offer {
     position: fixed;
-    top: calc(6.3rem + env(safe-area-inset-top));
+    top: var(--under-standings, 6.3rem);
     right: var(--edge);
     left: var(--edge);
     width: auto;
@@ -3348,7 +3349,20 @@ body[data-page="results"] #canvas {
   }
 
   .inspector {
+    justify-self: end;
+    width: min(100%, 24rem);
     max-height: 38vh;
+  }
+
+  /* A mutation offer runs out; reading a cell can wait. */
+  .hud-right:has(.offer) .inspector {
+    display: none;
+  }
+
+  .hud-clock > span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
   .dock {
