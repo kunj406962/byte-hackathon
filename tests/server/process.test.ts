@@ -1,6 +1,7 @@
 // @vitest-environment node
 // The production bundle as a plain Node process: no jsdom, no Vite, no browser globals.
 import { type ChildProcess, spawn } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
 import { join as path } from "node:path"
@@ -119,7 +120,9 @@ describe("the built server", () => {
     expect((await get("/nope")).status).toBe(404)
 
     const [annDisk, benDisk] = [store(), store()]
-    const ann = join("Ann", annDisk)
+    // Unique, because the database is shared with other tests.
+    const me = `Ann ${randomUUID().slice(0, 8)}`
+    const ann = join(me, annDisk)
     const ben = join("Ben", benDisk)
     await Promise.all([online(ann), online(ben)])
     expect(ann.state.ratingsKept).toBe(Boolean(url))
@@ -140,13 +143,13 @@ describe("the built server", () => {
     // After a restart the same browser is the same player; its rating depends on the store.
     clients.forEach((client) => client.disconnect())
     await boot(env)
-    const again = join("Ann", annDisk)
+    const again = join(me, annDisk)
     await online(again)
     expect(again.state.me!.rating).toBe(url ? 1016 : 1000)
     again.refreshLeaders()
     await until(() => again.state.leaders)
     const mine = again.state.leaders!.filter(
-      (row) => row.name === "Ann" && row.rating === 1016 && row.wins === 1,
+      (row) => row.name === me && row.rating === 1016 && row.wins === 1,
     )
     expect(mine).toHaveLength(url ? 1 : 0)
   })
