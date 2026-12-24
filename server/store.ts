@@ -91,6 +91,7 @@ const RETRY_MS = [500, 2000, 8000]
 export class PostgresStore implements Store {
   readonly durable = true
   private readonly pool: pg.Pool
+  private readonly saving = new Set<Promise<void>>()
 
   constructor(connectionString: string) {
     this.pool = new pg.Pool({
@@ -114,7 +115,13 @@ export class PostgresStore implements Store {
     return rows[0]?.rating ?? START_RATING
   }
 
-  async saveMatch(match: FinishedMatch) {
+  saveMatch(match: FinishedMatch) {
+    const saving = this.persist(match).finally(() => this.saving.delete(saving))
+    this.saving.add(saving)
+    return saving
+  }
+
+  private async persist(match: FinishedMatch) {
     for (const wait of [...RETRY_MS, null]) {
       try {
         await this.insert(match)
@@ -185,7 +192,9 @@ export class PostgresStore implements Store {
     return true
   }
 
+  /** Waits for results still being written or retried. */
   async close() {
+    await Promise.allSettled(this.saving)
     await this.pool.end()
   }
 }

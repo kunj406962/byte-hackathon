@@ -29,6 +29,7 @@ const hub = new Hub({
   maxRooms: Number(env.MAX_ROOMS ?? 40),
   maxConnections: Number(env.MAX_CONNECTIONS ?? 400),
   maxPerAddress: Number(env.MAX_PER_ADDRESS ?? 16),
+  countdownMs: env.COUNTDOWN_MS ? Number(env.COUNTDOWN_MS) : undefined,
 })
 
 const reply = (response: ServerResponse, status: number, body: unknown) => {
@@ -87,7 +88,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
     await hub.stop(Number(env.SHUTDOWN_GRACE_MS ?? 25_000))
     await store.close().catch(() => {})
     server.close(() => process.exit(0))
-    setTimeout(() => process.exit(0), 2000).unref()
+    setTimeout(() => process.exit(0), 2000)
   })
 process.on("unhandledRejection", (error) =>
   log("error", "unhandled", { error: String(error) }),
