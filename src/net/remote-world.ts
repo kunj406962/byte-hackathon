@@ -159,8 +159,8 @@ export class RemoteWorld {
     const lead = goal - this.playTick
     if (Math.abs(lead) > SNAP_TICKS) this.playTick = goal
     else
-      this.playTick +=
-        elapsed * (1 + Math.min(0.5, Math.max(-0.25, lead * 0.06)))
+      // A stalled stream can be a second behind; catch up before the backlog grows.
+      this.playTick += elapsed * (1 + Math.min(2, Math.max(-0.25, lead * 0.06)))
     this.playTick = Math.min(this.playTick, this.newest + MAX_EXTRAPOLATION)
     // Never backwards: a frame already shown stays shown.
     this.playTick = Math.max(this.playTick, state.tick)

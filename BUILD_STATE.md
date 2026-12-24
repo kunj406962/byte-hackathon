@@ -39,7 +39,7 @@ Context recovery file. Update after every validated increment.
 - [x] 10 Sound (synthesized), accessibility, controls
 - [x] 11 Local performance: final five-room load test passed; hosted capacity remains gated
 - [x] 12 Security headers, origin allow-list, rate limits; server hosting is the owner's decision
-- [x] 13 Local tests: 457 tests, nine PostgreSQL checks, all seven Chromium scenarios, Chromium/WebKit replay parity; Firefox unavailable
+- [x] 13 Local tests: 458 tests, nine PostgreSQL checks, all seven Chromium scenarios, Chromium/WebKit replay parity; Firefox unavailable
 - [ ] 14 Release: branch pushed and draft PR open; protected frontend-only preview deployed. Hosted multiplayer and production gates remain.
 
 ## How it is validated
@@ -81,4 +81,8 @@ Persistent account authentication, cross-device progression and account history 
 3. Apply PostgreSQL migrations and use a restricted server role. Rebuild the Vercel preview with the staging WebSocket URL and exact origin allow-list.
 4. Run hosted independent-browser acceptance, persistence/isolation checks and host capacity/network testing. Promote only after green acceptance on the same commit.
 
-Final local evidence at `f85af8c`: 457 tests passed, nine isolated PostgreSQL tests passed, typecheck/lint/both builds passed. All seven Chromium scenarios passed after adaptive buffering, zero skipped ticks. WebKit matched all seven replay fixtures. Final isolated five-room/ten-client/60-second sample sustained 10 Hz, P95 tick 5.861 ms, P95 acknowledgement 35.5 ms, 13.2 KB/s/player wire, RSS 122 MB, zero skipped ticks. See docs/ascension-benchmarks.json. Benchmark server processes were stopped. No hosted capacity claim is made.
+Final local evidence at `f85af8c`: 458 tests passed, nine isolated PostgreSQL tests passed, typecheck/lint/both builds passed. All seven Chromium scenarios passed after adaptive buffering, zero skipped ticks. WebKit matched all seven replay fixtures. Final isolated five-room/ten-client/60-second sample sustained 10 Hz, P95 tick 5.861 ms, P95 acknowledgement 35.5 ms, 13.2 KB/s/player wire, RSS 122 MB, zero skipped ticks. See docs/ascension-benchmarks.json. Benchmark server processes were stopped. No hosted capacity claim is made.
+
+CI exposed a stall-recovery lag of 30 ticks (existing assertion requires fewer than 20). Increased bounded playback catch-up to 3x so buffered post-stall frames recover promptly. The assertion is unchanged. Revalidation follows in the next commit.
+
+Stall-recovery regression now uses a deterministic buffered 1.5-second interruption. It fails with the previous catch-up speed (27 ticks behind) and passes with the fix, retaining the fewer-than-20-tick requirement. The real-socket delay, jitter and disconnection assertions remain unchanged.

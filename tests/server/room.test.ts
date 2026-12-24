@@ -131,6 +131,29 @@ describe("match", () => {
     }
   })
 
+  it("catches up within one second after a buffered 1.5-second stall", () => {
+    const { room, a, clock } = startDuel()
+    const { config, viewerId } = a.last("match")!
+    const remote = new RemoteWorld(config, viewerId)
+    let now = 1000
+    let read = 0
+    const deliver = () => {
+      for (; read < a.frames.length; read++)
+        expect(remote.receive(a.frames[read]!, now)).toBe(true)
+    }
+    const tick = (connected: boolean) => {
+      run(room, clock, 1)
+      now += 1000 / 30
+      if (connected) deliver()
+      remote.view(now)
+    }
+    for (let i = 0; i < 30; i++) tick(true)
+    for (let i = 0; i < 45; i++) tick(false)
+    deliver()
+    for (let i = 0; i < 30; i++) tick(true)
+    expect(worldOf(room).tick - remote.view(now).tick).toBeLessThan(20)
+  })
+
   it("streams a world that matches the server's", () => {
     const { room, a, clock } = startDuel({ biome: "coral" })
     const { config, viewerId } = a.last("match")!
