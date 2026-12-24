@@ -301,6 +301,8 @@ export interface BattlefieldView {
   selectedId: string | null
   /** Ability waiting for a target: shows its area under the pointer. */
   aiming: AbilityId | null
+  /** CSS pixels the HUD covers above and below; the dish is fitted between them. */
+  inset?: { top: number; bottom: number }
 }
 
 export interface Battlefield {

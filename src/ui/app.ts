@@ -5,6 +5,7 @@ import { nothing, render as draw } from "lit-html"
 
 import type { AppServices, Session } from "@/app/contracts"
 import { prefersReducedMotion, saveSettings } from "@/app/settings"
+import { safeStorage, trySave } from "@/app/storage"
 
 import { PLAYER_ID } from "./challenges"
 import type { Confirmation, Screen, Strain, Ui } from "./context"
@@ -25,10 +26,13 @@ import { createSound } from "./sound"
 import { MODE_TEXT } from "./text"
 
 const PORTRAIT_MS = 33
+/** The online room this tab is in, so a reload can return to it. */
+const ROOM_KEY = "swarm-room"
 
 export function createApp(root: HTMLElement, services: AppServices) {
   const { net, progress, view } = services
   const sound = createSound(() => view.settings)
+  const tab = safeStorage("sessionStorage")
   let route: Route = { page: "home" }
   let dirty = true
   let shown = ""
@@ -220,6 +224,7 @@ export function createApp(root: HTMLElement, services: AppServices) {
     const code = room?.code ?? null
     if (code !== roomCode) {
       roomCode = code
+      trySave(tab, ROOM_KEY, code ?? "")
       if (code && (route.page === "online" || route.page === "room"))
         ui.go({ page: "room", code }, route.page === "room")
       else if (!code && route.page === "room") ui.go({ page: "online" })
@@ -328,7 +333,13 @@ export function createApp(root: HTMLElement, services: AppServices) {
   progress.subscribe(ui.refresh)
   net?.subscribe(onNet)
   route = parseRoute(location.hash)
-  if (route.page === "match") ui.go({ page: "home" }, true)
+  const left = tab?.getItem(ROOM_KEY)
+  if (net && left) {
+    // Reloaded in an online room: the server is holding the seat, but not for long.
+    trySave(tab, ROOM_KEY, "")
+    ui.go({ page: "room", code: left }, true)
+    net.connect(progress.profile.name)
+  } else if (route.page === "match") ui.go({ page: "home" }, true)
   screens[route.page].enter?.()
 
   return {

@@ -27,6 +27,9 @@ function start(command, args, env, ready) {
   })
 }
 
+// However this ends, leave nothing running.
+process.on("exit", () => children.forEach((child) => child.kill("SIGKILL")))
+
 if (!url) {
   url = "http://127.0.0.1:4390"
   stats = "http://127.0.0.1:8790/stats"
@@ -57,6 +60,7 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true })
 
 const browser = await chromium.launch()
 const problems = []
+const people = new Map()
 
 /** One person: their own browser context, storage and errors. */
 async function person(name, { path = "#/online", viewport } = {}) {
@@ -64,6 +68,7 @@ async function person(name, { path = "#/online", viewport } = {}) {
     viewport: viewport ?? { width: 1280, height: 800 },
   })
   const page = await context.newPage()
+  people.set(name, page)
   page.setDefaultTimeout(20_000)
   page.on("pageerror", (error) => problems.push(`${name}: ${error.stack}`))
   page.on("console", (message) => {
@@ -128,7 +133,7 @@ const scenarios = {
     check((await ann.locator("main").innerText()).includes("16"), "No rating")
     await shot(ann, "duel-result")
     check(
-      (await button(ann, /Rematch/).count()) === 0,
+      (await button(ann, "Back to the lobby").count()) === 0,
       "Ranked duels must not offer a rematch",
     )
   },
@@ -136,8 +141,11 @@ const scenarios = {
   async "private lobby, spectator, reconnect, rematch"() {
     const host = await person("Hana")
     await button(host, "Create private room").click()
-    await host.getByLabel("Colonies").selectOption("2")
-    await host.getByLabel("Length").selectOption("60")
+    await host.getByRole("combobox", { name: "Colonies" }).selectOption("2")
+    // The shortest match the server allows; the menu starts at two minutes.
+    const length = host.getByRole("combobox", { name: "Length" })
+    await length.evaluate((el) => el.add(new Option("1 minute", "60")))
+    await length.selectOption("60")
     const invite = await host.getByLabel("Invite link").inputValue()
     const path = invite.slice(invite.indexOf("#"))
     const guest = await person("Gus", { path })
@@ -166,7 +174,6 @@ const scenarios = {
     await moving(guest)
     guest.offline = false
     await guest.reload()
-    await button(guest, /Go online|Join room/).click()
     await playing(guest)
     check((await colony()).startsWith(mine), "Gus came back as someone else")
     await moving(watcher)
@@ -177,11 +184,9 @@ const scenarios = {
       ),
     )
     await shot(host, "results")
-    await button(host, /Rematch/).click()
+    await button(host, "Back to the lobby").click()
     await host.getByRole("heading", { name: /^Room/ }).waitFor()
-    await button(guest, /Rematch|lobby/i)
-      .first()
-      .click()
+    await button(guest, "Back to the lobby").click()
     await button(guest, "I am ready").click()
     await button(host, "Start match").click()
     await Promise.all([playing(host), playing(guest)])
@@ -193,19 +198,19 @@ const scenarios = {
       ["ffa", /^Free for all/],
       ["teams", /^Teams/],
     ]) {
-      const people = await Promise.all(
+      const players = await Promise.all(
         [1, 2, 3, 4].map((n) => person(`${mode}${n}`)),
       )
-      for (const page of people) await button(page, label).click()
-      await Promise.all(people.map(playing))
-      const seen = await people[0]
+      for (const page of players) await button(page, label).click()
+      await Promise.all(players.map(playing))
+      const seen = await players[0]
         .getByRole("region", { name: "Living cells by colony" })
         .innerText()
       for (const n of [1, 2, 3, 4])
         check(seen.includes(`${mode}${n}`), `${mode}${n} is missing`)
       check(/Team/.test(seen) === (mode === "teams"), "Wrong grouping")
-      await shot(people[0], mode)
-      await Promise.all(people.map(leave))
+      await shot(players[0], mode)
+      await Promise.all(players.map(leave))
     }
   },
 
@@ -224,31 +229,25 @@ const scenarios = {
 }
 
 let failed = 0
-await Promise.all(
-  Object.entries(scenarios)
-    .filter(
-      ([name]) => !only.length || only.some((word) => name.includes(word)),
-    )
-    .map(async ([name, run]) => {
-      const began = Date.now()
-      try {
-        await run()
-        console.error(
-          `PASS ${name} (${Math.round((Date.now() - began) / 1000)} s)`,
-        )
-      } catch (error) {
-        failed++
-        console.error(`FAIL ${name}: ${error.message}`)
-      }
-    }),
-)
+async function run(name) {
+  if (only.length && !only.some((word) => name.includes(word))) return
+  const began = Date.now()
+  try {
+    await scenarios[name]()
+    console.error(`PASS ${name} (${Math.round((Date.now() - began) / 1000)} s)`)
+  } catch (error) {
+    failed++
+    console.error(`FAIL ${name}: ${error.message}`)
+    for (const [who, page] of people) await shot(page, `failed-${who}`)
+  }
+}
+const [duel, lobby, crowd, alone] = Object.keys(scenarios)
+// The last two share the public queues, so they take turns.
+await Promise.all([run(duel), run(lobby), run(alone).then(() => run(crowd))])
 if (stats)
   console.error("server", JSON.stringify(await (await fetch(stats)).json()))
 if (problems.length)
   console.error("Browser errors:\n" + [...new Set(problems)].join("\n"))
 await browser.close()
-for (const child of children) {
-  child.removeAllListeners("exit")
-  child.kill()
-}
-process.exitCode = failed || problems.length ? 1 : 0
+for (const child of children) child.removeAllListeners("exit")
+process.exit(failed || problems.length ? 1 : 0)

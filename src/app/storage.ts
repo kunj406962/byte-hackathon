@@ -1,9 +1,11 @@
 export type KeyValue = Pick<Storage, "getItem" | "setItem">
 
-/** localStorage, or null where the browser blocks it. */
-export function safeStorage(): KeyValue | null {
+/** Browser storage, or null where the browser blocks it. */
+export function safeStorage(
+  kind: "localStorage" | "sessionStorage" = "localStorage",
+): KeyValue | null {
   try {
-    return globalThis.localStorage ?? null
+    return globalThis[kind] ?? null
   } catch {
     return null
   }

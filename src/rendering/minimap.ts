@@ -110,7 +110,12 @@ export function drawMinimap(
     ctx.globalAlpha = 0.95
     ctx.strokeStyle = "#ffffff"
     ctx.lineWidth = 1.3 * px
-    ctx.strokeRect(camera.x - w / 2, -camera.y - h / 2, w, h)
+    ctx.strokeRect(
+      camera.x - w / 2,
+      -camera.y - camera.middle / camera.scale,
+      w,
+      h,
+    )
   }
   ctx.restore()
   ctx.globalAlpha = 0.75

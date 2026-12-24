@@ -34,6 +34,27 @@ describe("camera", () => {
     expect(camera.toScreen(500, 500)).toEqual({ x: width / 2, y: height / 2 })
   })
 
+  it("fits the dish between HUD bars and stays exact there", () => {
+    camera.resize(1280, 800, { top: 40, bottom: 160 })
+    const top = camera.toScreen(500, 1000).y
+    const bottom = camera.toScreen(500, 0).y
+    expect(top).toBeGreaterThanOrEqual(40)
+    expect(bottom).toBeLessThanOrEqual(640)
+    expect(camera.toScreen(500, 500)).toEqual({ x: 640, y: 340 })
+
+    const before = camera.toWorld(700, 200)
+    camera.zoomBy(3, 700, 200)
+    settle()
+    const after = camera.toWorld(700, 200)
+    expect(after.x).toBeCloseTo(before.x)
+    expect(after.y).toBeCloseTo(before.y)
+  })
+
+  it("never shrinks the dish away under a tall HUD on a short screen", () => {
+    camera.resize(800, 400, { top: 200, bottom: 190 })
+    expect(camera.scale * 1000).toBeGreaterThan(150)
+  })
+
   it("turns the y axis over and converts back without loss", () => {
     camera.zoomBy(3, 700, 200)
     camera.step(0.05)
