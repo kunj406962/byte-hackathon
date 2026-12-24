@@ -175,7 +175,7 @@ export function addHazards(
     })
 }
 
-/** A spot belongs to the colony with the most cells on it, if its team clearly outnumbers every other. */
+/** A spot goes to the team that outnumbers every other on it, through its largest colony there. */
 function contestHotspots(world: WorldState) {
   const seconds = HOTSPOT_EVERY * TUNING.tick
   const { minCells, payoutSeconds, dna } = TUNING.hotspot
@@ -191,15 +191,15 @@ function contestHotspots(world: WorldState) {
       cells.set(o.speciesId, (cells.get(o.speciesId) ?? 0) + 1)
       teams.set(species.team, (teams.get(species.team) ?? 0) + 1)
     }
+    const [first, second] = [...teams].sort((a, b) => b[1] - a[1])
     let leader: string | null = null
-    for (const [id, count] of cells)
-      if (count >= minCells && count > (leader ? cells.get(leader)! : 0))
-        leader = id
-    if (leader) {
-      const { team } = world.species[leader]!
-      for (const [other, count] of teams)
-        if (other !== team && count >= teams.get(team)!) leader = null
-    }
+    if (first && first[1] >= minCells && first[1] > (second?.[1] ?? 0))
+      for (const [id, count] of cells)
+        if (
+          world.species[id]!.team === first[0] &&
+          (!leader || count > cells.get(leader)!)
+        )
+          leader = id
     // An empty or contested spot keeps its owner but pays nothing.
     if (!leader) continue
     if (leader !== spot.ownerId) {

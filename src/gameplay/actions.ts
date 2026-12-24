@@ -125,6 +125,9 @@ export function abilityBlockedReason(
   if (world.species[speciesId]!.dna < ability.dnaCost) return "insufficient-dna"
   if (abilityId === "directed-evolution" && openOffer(world, speciesId))
     return "offer-open"
+  // An extinct colony cannot spend its bank on spoiling the match for the rest.
+  if (!world.organisms.some((o) => o.speciesId === speciesId))
+    return "no-eligible-organisms"
   return null
 }
 
@@ -392,6 +395,11 @@ function selectMutation(
       Math.min(cap, modifier[gene] + (choice.delta[gene] ?? 0)),
     )
   gameplay.offers[speciesId] = null
+  world.events.push({
+    type: "ability",
+    speciesId,
+    abilityId: "directed-evolution",
+  })
   return ok
 }
 
