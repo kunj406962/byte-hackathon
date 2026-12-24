@@ -45,9 +45,9 @@ const fund =
 
 export const STEPS: readonly Step[] = [
   {
-    title: "Call your colony",
+    title: "Send some cells",
     text: () =>
-      `Your cells are the group at the bottom of the dish. ${click()} the water near some food and they swim to your marker.`,
+      `Your cells are the group at the bottom of the dish. ${click()} the water near some food: the nearest cells swim there, the rest keep working. ${click()} again to call more.`,
     done: (world) =>
       world.pheromones.some(
         (p) => p.speciesId === PLAYER_ID && p.mode === "attract",
@@ -66,9 +66,9 @@ export const STEPS: readonly Step[] = [
     done: (_, ui) => ui.services.view.selectedId !== null,
   },
   {
-    title: "Set a stance",
+    title: "Set a priority",
     text: (ui) =>
-      `A stance changes what the whole colony cares about. ${touch() ? "Tap Forage" : `Choose Forage, or press ${keyName(ui.services.view.settings.keys.stanceNext)}`}.`,
+      `A priority changes what the whole colony lives for. ${touch() ? "Tap Harvest" : `Choose Harvest, or press ${keyName(ui.services.view.settings.keys.stanceNext)}`}.`,
     done: (world) => world.species[PLAYER_ID]!.stance !== "balanced",
   },
   {

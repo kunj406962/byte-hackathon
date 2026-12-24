@@ -106,8 +106,8 @@ const leaderOf = (sample: HistorySample) =>
 
 const ADVICE: Record<DeathCause, string> = {
   starvation:
-    "More metabolism, the Forage stance or a feeding ground would help.",
-  combat: "Biofilm, the Defend stance or a faster strain would help.",
+    "More metabolism, the Harvest priority or a feeding ground would help.",
+  combat: "Biofilm, the Survive priority or a faster strain would help.",
   toxin: "Resilience, Migration or Conversion would help.",
   hazard: "Watch for marked water, and move the colony with your marker.",
 }

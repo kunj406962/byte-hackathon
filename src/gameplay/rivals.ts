@@ -4,6 +4,7 @@ import { hypot } from "../core/maths"
 import type {
   AbilityId,
   Organism,
+  PheromoneMode,
   Point,
   SpeciesId,
   Stance,
@@ -318,16 +319,16 @@ function chooseStance(world: WorldState, id: SpeciesId, s: Survey): Stance {
     case "predator":
       return s.energy < 0.25 || beaten ? "balanced" : "hunt"
     case "colonizer":
-      return pressed ? "forage" : "spread"
+      return pressed ? "forage" : "breed"
     case "survivor":
       return pressed ? "defend" : "forage"
     case "hoarder":
       return beaten ? "defend" : "forage"
     case "scavenger":
-      return s.winning && s.energy > 0.35 ? "balanced" : "spread"
+      return s.winning && s.energy > 0.35 ? "balanced" : "forage"
     case "tactician":
       if (beaten) return "forage"
-      return s.own.length > s.largest * 1.2 ? "hunt" : "spread"
+      return s.own.length > s.largest * 1.2 ? "hunt" : "breed"
   }
 }
 
@@ -392,15 +393,70 @@ function think(world: WorldState, id: SpeciesId, random: () => number) {
       position: pick.at,
     })
 
-  // Pheromones only to retreat. Markers recruit the whole colony, and every attract policy measured
-  // worse than none: steering to food crowded one nutrient, steering into fights fed the enemy.
-  if (s.running.length >= 4 && !s.winning)
-    applyGameplayAction(world, {
-      type: "PLACE_PHEROMONE",
-      speciesId: id,
-      position: { ...nearestFoe(s, centreOf(s.running)) },
-      mode: "repel",
-    })
+  if (skill.plans && random() < profile.steers) {
+    const signal = chooseSignal(world, id, s)
+    if (signal)
+      applyGameplayAction(world, {
+        type: "PLACE_PHEROMONE",
+        speciesId: id,
+        ...signal,
+      })
+  }
+}
+
+/** Cells of a list within `reach` of a point. */
+const around = (cells: readonly Organism[], at: Point, reach: number) => {
+  let count = 0
+  for (const o of cells) if (dist2(o.position, at) < reach * reach) count++
+  return count
+}
+
+/** The most useful order for part of the colony, or none: a signal that gains nothing costs meals. */
+function chooseSignal(
+  world: WorldState,
+  id: SpeciesId,
+  s: Survey,
+): { position: Point; mode: PheromoneMode; from?: Point } | null {
+  const foes = [...s.hostile.values()].flat()
+  // A group that is losing falls back on the rest; with nowhere to go it scatters.
+  if (s.running.length >= 4 && !s.winning) {
+    const from = centreOf(s.running)
+    if (dist2(from, s.home) > SITE ** 2)
+      return { position: s.home, mode: "hold", from }
+    return { position: { ...nearestFoe(s, from) }, mode: "repel" }
+  }
+  let best: { at: Point; theirs: number } | null = null
+  let nearest = 280 ** 2
+  for (const { surge, position, radius } of world.hotspots) {
+    if (!surge || surge.closesAt - world.time < 3) continue
+    const mine = around(s.own, position, radius)
+    const theirs = around(foes, position, radius)
+    if (mine >= theirs + 5 || theirs > s.own.length * 0.5) continue
+    for (const o of s.own) {
+      const d2 = dist2(o.position, position)
+      if (d2 >= nearest) continue
+      nearest = d2
+      best = { at: position, theirs }
+    }
+  }
+  if (best)
+    return {
+      position: { ...best.at },
+      mode: best.theirs > 2 ? "hunt" : "attract",
+    }
+  if (world.species[id]!.stance !== "hunt" || s.energy < 0.4) return null
+  // Strays: a few rivals that many of our cells can reach at once.
+  let quarry: Point | null = null
+  let most = 0
+  for (let i = 0; i < foes.length; i += 2) {
+    const at = foes[i]!.position
+    const pack = around(foes, at, 90)
+    const mine = around(s.own, at, 180)
+    if (mine < 5 || mine < pack * 2 || pack <= most) continue
+    most = pack
+    quarry = at
+  }
+  return quarry && { position: { ...quarry }, mode: "hunt" }
 }
 
 export function runRivals(world: WorldState): void {

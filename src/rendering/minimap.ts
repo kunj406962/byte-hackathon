@@ -67,6 +67,13 @@ export function drawMinimap(
 
   for (const spot of world.hotspots) {
     ctx.strokeStyle = spot.ownerId ? colorOf(spot.ownerId) : "#f3cf7a"
+    if (spot.surge) {
+      ctx.fillStyle = "#ffe9a8"
+      ctx.globalAlpha = 0.45
+      ctx.beginPath()
+      circle(spot.position.x, spot.position.y, spot.radius)
+      ctx.fill()
+    }
     ctx.globalAlpha = spot.ownerId ? 1 : 0.6
     ctx.lineWidth = (spot.ownerId ? 1.8 : 1) * px
     ctx.beginPath()

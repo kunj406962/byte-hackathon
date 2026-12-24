@@ -27,6 +27,7 @@ import { createCellSprites, glow, surface } from "./sprites"
 import {
   drawAim,
   drawAreas,
+  drawDrag,
   drawFamine,
   drawHazards,
   drawHotspots,
@@ -372,7 +373,14 @@ export function createBattlefieldRenderer() {
         if (finder) mark(fx, "discovery", finder, finder.tint.pale, 1.8, 20)
         continue
       }
-      if (event.type === "environment") continue
+      if (event.type === "prize") {
+        const color = colonyOf(event.speciesId)?.color
+        if (!color) continue
+        mark(fx, "capture", event.position, color, 1.6, 110)
+        spray(fx, event.position.x, event.position.y, 26, color, 70, 1.2, 2)
+        continue
+      }
+      if (event.type === "environment" || event.type === "surge") continue
       const cell = cells.get(event.organismId)
       if (!cell) continue
       const { x, y, tint, look } = cell
@@ -1111,6 +1119,13 @@ export function createBattlefieldRenderer() {
     drawWarnings(scene)
     if (view.aiming && pointer && isInDish(world, pointer))
       drawAim(scene, view.aiming, pointer)
+    if (view.drag)
+      drawDrag(
+        scene,
+        view.drag.from,
+        view.drag.to,
+        view.session?.viewerId ?? null,
+      )
     drawSelection(scene, view.selectedId)
     drawGuides(ctx, world, camera, dpr, still)
   }

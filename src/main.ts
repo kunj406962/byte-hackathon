@@ -63,6 +63,7 @@ const unbindInput = bindPlayerInput({
   onAbility: app.onAbility,
   onOfferChoice: app.onOfferChoice,
   onStanceNext: app.onStanceNext,
+  onHold: app.onHold,
   onPause: app.onPause,
   onSelect: app.onSelect,
   onAimEnd: app.onAimEnd,

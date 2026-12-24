@@ -2161,6 +2161,21 @@ tr.mine th {
   box-shadow: inset 0 -2px var(--life);
 }
 
+.stances .hold {
+  color: #cfe3ff;
+  background: rgb(140 180 255 / 0.14);
+}
+.stances .hold kbd {
+  border: 0;
+  padding: 0;
+  font: inherit;
+  opacity: 0.6;
+}
+@media (pointer: coarse) {
+  .stances .hold kbd {
+    display: none;
+  }
+}
 .stances button[aria-disabled="true"] {
   color: var(--muted);
 }

@@ -380,21 +380,88 @@ describe("crowding", () => {
 })
 
 describe("steering", () => {
-  it("is drawn by attract pheromones and pushed by repel pheromones", () => {
-    const signal = { x: 460, y: 300 }
+  it("answers a gather marker and leaves a scatter marker", () => {
+    const signal = { x: 520, y: 300 }
     const distanceAfter = (seed: number, mode: "attract" | "repel") => {
       const world = arena(classicConfig(seed))
       const o = add(world, "player", survivor, { x: 400, y: 300 }, 150)
       placePheromone(world, "player", signal, mode, 120, 10)
-      ticks(world, 60)
+      if (mode === "repel") o.position = { x: 480, y: 300 }
+      let nearest = Infinity
+      for (let i = 0; i < 90; i++) {
+        ticks(world, 1)
+        nearest = Math.min(nearest, gap(o.position, signal))
+      }
+      // Gathered cells are free on arrival, so what counts is that they came.
+      if (mode === "attract") return nearest
       return Math.hypot(o.position.x - signal.x, o.position.y - signal.y)
     }
     const seeds = [1, 2, 3, 4, 5, 6, 7, 8]
     for (const seed of seeds)
-      expect(distanceAfter(seed, "attract")).toBeLessThan(25)
+      expect(distanceAfter(seed, "attract")).toBeLessThan(
+        TUNING.pheromone.arrive + 5,
+      )
     // A repelled cell still wanders, so one path says little.
     const fled = seeds.map((seed) => distanceAfter(seed, "repel"))
     expect(fled.reduce((a, b) => a + b) / seeds.length).toBeGreaterThan(100)
+  })
+
+  it("calls the nearest part of the colony and leaves the rest at work", () => {
+    const world = arena()
+    const cells = Array.from({ length: 30 }, (_, i) =>
+      add(world, "player", survivor, { x: 300 + i * 8, y: 400 }, 60),
+    )
+    const called = () =>
+      cells.filter((o) => o.orderId !== null).map((o) => o.position.x)
+    placePheromone(world, "player", { x: 700, y: 400 }, "attract")
+    const first = called()
+    expect(first).toHaveLength(Math.round(30 * TUNING.pheromone.gather))
+    expect(Math.min(...first)).toBeGreaterThan(450)
+    // A second click on the same spot adds cells instead of another marker.
+    placePheromone(world, "player", { x: 705, y: 400 }, "attract")
+    expect(world.pheromones).toHaveLength(1)
+    expect(called()).toHaveLength(first.length * 2)
+  })
+
+  it("sends the group it was dragged from, and only that group", () => {
+    const world = arena()
+    const left = add(world, "player", survivor, { x: 200, y: 400 }, 60)
+    const right = add(world, "player", survivor, { x: 500, y: 400 }, 60)
+    const from = { x: 205, y: 400 }
+    placePheromone(world, "player", { x: 500, y: 300 }, "hold", 90, 7, from)
+    expect(left.orderId).toBe(world.pheromones[0]!.id)
+    expect(right.orderId).toBeNull()
+    placePheromone(world, "player", { x: 200, y: 400 }, "repel")
+    expect(left.orderId).toBeNull()
+  })
+
+  it("shields cells holding their ground and flanks distracted ones", () => {
+    const blow = (hold: boolean, distracted: boolean) => {
+      const world = arena()
+      const guard = add(world, "player", survivor, { x: 400, y: 400 }, 60)
+      const foe = add(
+        world,
+        "rival-a",
+        SPECIES_PRESETS.predator,
+        { x: 414, y: 400 },
+        90,
+      )
+      if (hold)
+        placePheromone(world, "player", { x: 400, y: 400 }, "hold", 90, 7)
+      foe.behavior = "hunt"
+      foe.targetId = guard.id
+      foe.seq = 2
+      guard.seq = 5
+      guard.behavior = "defend"
+      guard.targetId = distracted ? null : foe.id
+      const { health } = guard
+      ticks(world, 1)
+      return health - guard.health
+    }
+    const plain = blow(false, false)
+    expect(plain).toBeGreaterThan(0)
+    expect(blow(true, false)).toBeCloseTo(plain * TUNING.pheromone.holdGuard, 1)
+    expect(blow(false, true)).toBeCloseTo(plain * TUNING.combat.flank, 1)
   })
 
   it("ignores another species' pheromones", () => {

@@ -149,6 +149,8 @@ export function createMatchWorld(config: MatchConfig): WorldState {
     nextId: 0,
     nutrientBudget: 0,
     nextEventAt: biome.events.everySeconds * 0.6,
+    surges: 0,
+    nextSurgeAt: TUNING.surge.first - TUNING.surge.warn,
     gameplay: createGameplayState(ids),
   }
   for (const setup of config.colonies) {
@@ -381,6 +383,7 @@ export function spawnOrganism(
     reproduceCooldown: traits.reproCooldown * (0.5 + rng.random() * 0.5),
     behavior: "explore",
     targetId: null,
+    orderId: null,
     helpId: null,
     allies: 0,
     flock: { x: 0, y: 0 },

@@ -61,6 +61,9 @@ const playerAbility = (
 describe("gameplay on the live simulation (engine contract)", () => {
   it("awards DNA exactly once per feed: player DNA = floor(core feeds / FEEDS_PER_DNA)", () => {
     const world = start(8)
+    // Feeding is the only income without grounds to hold.
+    world.hotspots = []
+    world.nextSurgeAt = Infinity
     play(world, 30)
     expect(world.counters.player!.feeds).toBeGreaterThan(0)
     expect(world.species.player!.dna).toBe(
@@ -80,7 +83,7 @@ describe("gameplay on the live simulation (engine contract)", () => {
       expect(abilities.length, `${id} used ${used[id]}`).toBeGreaterThan(0)
       expect(world.species[id]!.dna).toBeLessThan(world.counters[id]!.feeds)
     }
-    // Rivals mark only to retreat (b3d83f8), so the outmatched one steers; a strong hunter may not need to.
+    // Both see surges and trouble; at least one answers with a signal.
     expect([...used["rival-a"], ...used["rival-b"]]).toContain("pheromone")
   })
 
@@ -121,7 +124,10 @@ describe("gameplay on the live simulation (engine contract)", () => {
       player.attackCooldown = 0
       rival.seq = 2
       rival.position = { x: 416, y: 300 }
-      rival.behavior = "explore"
+      // Fighting back, so the attack is not a flanking one.
+      rival.behavior = "defend"
+      rival.targetId = player.id
+      rival.attackCooldown = 9
       const before = rival.health
       if (boosted) {
         world.species.player!.dna = BLOODLUST.dnaCost

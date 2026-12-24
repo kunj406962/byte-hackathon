@@ -127,10 +127,23 @@ export const ABILITY_TEXT: Record<
 
 export const STANCE_TEXT: Record<Stance, { name: string; blurb: string }> = {
   balanced: { name: "Balanced", blurb: "Eat, fight and flee as needed." },
-  forage: { name: "Forage", blurb: "Food first. Avoid fights." },
-  hunt: { name: "Hunt", blurb: "Seek out rivals." },
-  defend: { name: "Defend", blurb: "Hold together and protect the group." },
-  spread: { name: "Spread", blurb: "Scatter to cover more water." },
+  forage: {
+    name: "Harvest",
+    blurb:
+      "Food first, fights last. Cells burn 10% less but take 10% more harm.",
+  },
+  breed: {
+    name: "Breed",
+    blurb: "Divide sooner and spread wide. Cells take 30% more harm.",
+  },
+  hunt: {
+    name: "Hunt",
+    blurb: "Seek out rivals and take less harm. Upkeep rises, births slow.",
+  },
+  defend: {
+    name: "Survive",
+    blurb: "Close ranks: 25% less harm, 20% less upkeep, almost no births.",
+  },
 }
 export const STANCE_IDS = Object.keys(STANCES) as Stance[]
 
@@ -170,7 +183,7 @@ export const BEHAVIOR_TEXT: Record<Behavior, string> = {
   hunt: "Hunting",
   defend: "Defending kin",
   flee: "Fleeing",
-  rally: "Following your marker",
+  rally: "Answering your signal",
   migrate: "Migrating",
   lured: "Chasing a decoy",
   dormant: "Dormant",
@@ -189,7 +202,8 @@ export const COMMAND_TEXT: Record<KeyCommand, string> = {
   ability3: "Ability 3",
   ability4: "Ability 4",
   ability5: "Ability 5",
-  stanceNext: "Next stance",
+  stanceNext: "Next priority",
+  hold: "Hold ground",
   pause: "Pause",
   zoomIn: "Zoom in",
   zoomOut: "Zoom out",

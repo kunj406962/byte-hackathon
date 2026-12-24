@@ -16,6 +16,7 @@
     "prepare": "husky",
     "typecheck": "tsc --noEmit",
     "sim": "vite build --config scripts/node.config.ts --ssr scripts/simulation/probe.ts --outDir node_modules/.sim --logLevel error && node node_modules/.sim/probe.js",
+    "fun": "vite build --config scripts/node.config.ts --ssr scripts/simulation/fun.ts --outDir node_modules/.fun --logLevel error && node node_modules/.fun/fun.js",
     "build:server": "vite build --config scripts/node.config.ts --ssr server/index.ts --outDir dist-server --logLevel error",
     "start:server": "node dist-server/index.js",
     "dev:server": "pnpm build:server && pnpm start:server",

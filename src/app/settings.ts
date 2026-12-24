@@ -10,6 +10,7 @@ export const KEY_COMMANDS: readonly KeyCommand[] = [
   "ability4",
   "ability5",
   "stanceNext",
+  "hold",
   "pause",
   "zoomIn",
   "zoomOut",
@@ -31,6 +32,7 @@ export const DEFAULT_SETTINGS: Settings = {
     ability4: "r",
     ability5: "t",
     stanceNext: "f",
+    hold: "g",
     pause: "p",
     zoomIn: "=",
     zoomOut: "-",
@@ -83,6 +85,15 @@ export function parseSettings(value: unknown): Settings {
     if (typeof key === "string" && key.length > 0 && key.length < 20)
       keys[command] = key
   }
+  // A command added since the save must not take a key the player already uses.
+  for (const command of KEY_COMMANDS)
+    if (
+      saved[command] === undefined &&
+      keyProblem(keys, command, keys[command])
+    )
+      keys[command] =
+        [..."ghjkbnvxyzuiom"].find((k) => !keyProblem(keys, command, k)) ??
+        keys[command]
   const usable = KEY_COMMANDS.every((c) => !keyProblem(keys, c, keys[c]))
   return {
     masterVolume: volume(v.masterVolume, d.masterVolume),

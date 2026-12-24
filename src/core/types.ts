@@ -24,7 +24,7 @@ export type Population = Record<SpeciesId, number>
 export type Personality =
   "predator" | "colonizer" | "survivor" | "hoarder" | "scavenger" | "tactician"
 export type Difficulty = "easy" | "normal" | "hard"
-export type Stance = "balanced" | "forage" | "hunt" | "defend" | "spread"
+export type Stance = "balanced" | "forage" | "hunt" | "defend" | "breed"
 export type BiomeId =
   "basin" | "wastes" | "abyss" | "coral" | "fungal" | "vents" | "deep"
 
@@ -99,6 +99,8 @@ export interface Organism {
   reproduceCooldown: number
   behavior: Behavior
   targetId: string | null
+  /** The marker this cell was called to; it obeys until that fades. */
+  orderId: string | null
   /** Hungry kin this cell is feeding (cooperation). */
   helpId: string | null
   /** Kin close by, capped; scales pack tactics, huddling and shelter. */
@@ -131,7 +133,8 @@ export interface Nutrient {
   corpse?: boolean
 }
 
-export type PheromoneMode = "attract" | "repel"
+/** Gather, attack or hold a place with part of the colony, or scatter from it. */
+export type PheromoneMode = "attract" | "hunt" | "hold" | "repel"
 
 export interface Pheromone {
   id: string
@@ -208,6 +211,15 @@ export interface Obstacle {
   radius: number
 }
 
+export interface Surge {
+  opensAt: number
+  closesAt: number
+  /** DNA for the holder at closing time. */
+  prize: number
+  /** Meals per second while open. */
+  food: number
+}
+
 /** A rich feeding ground. Holding it with more cells than any rival team pays DNA. */
 export interface Hotspot {
   id: string
@@ -216,6 +228,8 @@ export interface Hotspot {
   ownerId: SpeciesId | null
   /** Seconds held by the current owner toward the next payout. */
   held: number
+  /** A temporary rich ground: announced early, and a prize for whoever holds it when it closes. */
+  surge?: Surge
 }
 
 export interface SpeciesCounters {
@@ -256,6 +270,9 @@ export type SimulationEvent =
     }
   | { type: "discovery"; speciesId: SpeciesId; adaptationId: AdaptationId }
   | { type: "hotspot"; hotspotId: string; speciesId: SpeciesId }
+  /** A surge was announced, or closed and paid its holder. */
+  | { type: "surge"; position: Point; opensAt: number }
+  | { type: "prize"; position: Point; speciesId: SpeciesId; dna: number }
   | { type: "ability"; speciesId: SpeciesId; abilityId: AbilityId }
   | { type: "environment"; kind: "bloom" | "famine" | HazardKind }
 
@@ -318,6 +335,8 @@ export interface WorldState {
   nutrientBudget: number
   /** Match-clock second of the next environmental event. */
   nextEventAt: number
+  surges: number
+  nextSurgeAt: number
   /** Owned and written by src/gameplay: DNA cooldowns, mutation offers, rival timers. */
   gameplay: GameplayState
 }

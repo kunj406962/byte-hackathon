@@ -97,9 +97,12 @@ export const TUNING = {
     damageAggression: 20,
     cost: 0.4,
     costAggression: 2,
-    corpseBase: 12,
-    corpseShare: 0.35,
+    // Small corpses: when kills fed the killers, the first colony ahead snowballed.
+    corpseBase: 6,
+    corpseShare: 0.2,
     defendRange: 55,
+    /** Damage against a cell that is not fighting its attacker: come from two sides. */
+    flank: 1.2,
   },
   reproduction: {
     threshold: 0.92,
@@ -124,10 +127,33 @@ export const TUNING = {
   },
   // A zone costing `panic` health per second beyond natural healing is fled at any price.
   danger: { panic: 8, margin: 24, push: 3 },
-  // recruit: an attract marker is smelled arena-wide (beyond any diagonal), so a click anywhere
-  // rallies the colony. At 320 px a far click moved nothing (504 vs 508 px control); at 1000 the colony
-  // closes to 267 px in 16 s with no starvation. Rivals never place attract markers.
-  pheromone: { radius: 120, seconds: 8, recruit: 4000 },
+  // A marker calls the nearest `share` of a colony, so steering one group leaves the rest at work.
+  // When markers called everyone, playing lost to not playing (0% against 7% of 42 matches). In
+  // mirror duels a gathering third lost 28 of 28; a gathering sixth is about even, and more calls add up.
+  pheromone: {
+    radius: 90,
+    seconds: 7,
+    share: 0.34,
+    gather: 0.16,
+    minCells: 3,
+    /** A gathering call passes over busy cells unless they are this much nearer. */
+    busy: 140,
+    /** A second marker this close to the first calls more cells to it. */
+    merge: 45,
+    /** How badly outmatched attackers still press on; everyone else runs at 1.3. */
+    nerve: 2.2,
+    /** Combat damage taken while holding a place. */
+    holdGuard: 0.7,
+    /** A called group swims faster and cheaper until it arrives. */
+    speed: 1.12,
+    moveCost: 0.6,
+    /** Called cells count as arrived this close to the marker. */
+    arrive: 42,
+    /** Hungry cells take meals this close on the way, if they lie toward the marker. */
+    snack: 65,
+    /** Called cells share a field out instead of queueing for the nearest meal. */
+    insight: 0.6,
+  },
   mitosisMinShare: 0.45,
   // Swarm tactics: fleeing organisms pull toward friends; friends mob enemies near the group.
   swarm: { retreatToGroup: 1.2, mobAllies: 2 },
@@ -167,29 +193,97 @@ export const TUNING = {
   branch: { distance: 70, maxAlive: 6, minColony: 6 },
   hotspot: { minCells: 3, payoutSeconds: 9, dna: 1, spawnPerSecond: 0.55 },
   climate: { coldSpeed: 0.22, burn: 0.7 },
+  // Waste builds up in a big colony: each cell above `from` raises everyone's upkeep.
+  crowding: { from: 25, upkeep: 0.03 },
+  // Scattered food falls from `early` to `late` of its normal rate, and surges take its place.
+  arc: { contest: 0.25, final: 0.7, early: 1.15, late: 0.55 },
+  surge: {
+    first: 24,
+    every: 30,
+    everyFinal: 20,
+    warn: 7,
+    open: 15,
+    radius: 62,
+    spawnPerSecond: 4.5,
+    prize: 6,
+  },
   current: { drag: 0.85 },
   biofilm: { mitigation: 0.5, ownSpeed: 0.75, enemySpeed: 0.7 },
   dormancy: { burn: 0.12, mitigation: 0.5, speed: 0.1 },
-  migration: { speed: 1.25, moveCost: 0.3, spread: 90 },
+  migration: { speed: 1.45, moveCost: 0.3, spread: 90 },
   regenerationCost: 0.35,
   // Prolific genomes have small bodies: cheaper upkeep, smaller energy store.
   smallBody: { upkeep: 0.6, store: 0.35 },
 }
 
-/** Colony-wide priorities: multipliers on what cells want to do. Free, but slow to change. */
+/**
+ * What a colony lives for: multipliers on what cells want, and what that costs their bodies.
+ * `divide` scales the energy a cell needs to divide, `upkeep` its idle burn, `harm` combat damage taken.
+ */
 export const STANCES: Record<
   Stance,
-  {
-    forage: number
-    hunt: number
-    defend: number
-    flee: number
-    cohesion: number
-  }
+  Record<
+    | "forage"
+    | "hunt"
+    | "defend"
+    | "flee"
+    | "cohesion"
+    | "divide"
+    | "upkeep"
+    | "harm",
+    number
+  >
 > = {
-  balanced: { forage: 1, hunt: 1, defend: 1, flee: 1, cohesion: 1 },
-  forage: { forage: 1.25, hunt: 0.5, defend: 0.8, flee: 1.1, cohesion: 0.6 },
-  hunt: { forage: 0.95, hunt: 1.2, defend: 1.1, flee: 0.8, cohesion: 1.2 },
-  defend: { forage: 1.05, hunt: 0.3, defend: 1.1, flee: 0.9, cohesion: 4 },
-  spread: { forage: 1, hunt: 0.8, defend: 0.6, flee: 1.1, cohesion: -1.5 },
+  balanced: {
+    forage: 1,
+    hunt: 1,
+    defend: 1,
+    flee: 1,
+    cohesion: 1,
+    divide: 1,
+    upkeep: 1,
+    harm: 1,
+  },
+  forage: {
+    forage: 1.25,
+    hunt: 0.5,
+    defend: 0.8,
+    flee: 1.1,
+    cohesion: 0.6,
+    divide: 1,
+    upkeep: 0.9,
+    harm: 1.1,
+  },
+  // Many small, soft bodies, spread wide.
+  breed: {
+    forage: 1.1,
+    hunt: 0.4,
+    defend: 0.6,
+    flee: 1.15,
+    cohesion: -1,
+    divide: 0.78,
+    upkeep: 1,
+    harm: 1.3,
+  },
+  hunt: {
+    forage: 0.95,
+    hunt: 1.3,
+    defend: 1.1,
+    flee: 0.8,
+    cohesion: 1.2,
+    divide: 1.1,
+    upkeep: 1.1,
+    harm: 0.9,
+  },
+  // Close ranks and sit it out: tough and cheap to feed, but hardly growing.
+  defend: {
+    forage: 1.05,
+    hunt: 0.3,
+    defend: 1.1,
+    flee: 0.9,
+    cohesion: 4,
+    divide: 1.25,
+    upkeep: 0.8,
+    harm: 0.75,
+  },
 }

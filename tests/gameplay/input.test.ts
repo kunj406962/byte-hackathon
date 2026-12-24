@@ -21,6 +21,7 @@ const on = {
   onAbility: vi.fn(),
   onOfferChoice: vi.fn(),
   onStanceNext: vi.fn(),
+  onHold: vi.fn(),
   onPause: vi.fn(),
   onSelect: vi.fn(),
   onAimEnd: vi.fn(),
@@ -99,19 +100,32 @@ const pheromone = (mode: string, x: number, speciesId = "c0") => ({
 })
 
 describe("mouse", () => {
-  it("attracts with the left button and repels with the right", () => {
+  it("gathers with a click and scatters with the right button", () => {
     mouse("mousedown", 40)
+    mouse("mouseup", 42)
     mouse("mousedown", 60, { button: 2 })
     mouse("mousedown", 70, { ctrlKey: true }) // how a one-button Mac right-clicks
     expect(on.dispatch.mock.calls.flat()).toEqual([
-      pheromone("attract", 40),
+      pheromone("attract", 42),
       pheromone("repel", 60),
       pheromone("repel", 70),
     ])
   })
 
+  it("drags the group under the pointer to where it is let go", () => {
+    mouse("mousedown", 40)
+    mouse("mousemove", 90)
+    expect(view.drag).toEqual({ from: { x: 40, y: 50 }, to: { x: 90, y: 50 } })
+    mouse("mouseup", 90)
+    expect(view.drag).toBeNull()
+    expect(on.dispatch.mock.calls.flat()).toEqual([
+      { ...pheromone("attract", 90), from: { x: 40, y: 50 } },
+    ])
+  })
+
   it("does nothing outside the dish", () => {
     mouse("mousedown", 5)
+    mouse("mouseup", 5)
     mouse("mousedown", 5, { button: 2 })
     mouse("mousedown", 5, { altKey: true })
     expect(on.dispatch).not.toHaveBeenCalled()
@@ -174,6 +188,13 @@ describe("aiming", () => {
     expect(on.onAimEnd).toHaveBeenCalledOnce()
   })
 
+  it("holds ground at the next click", () => {
+    view.aiming = "hold"
+    mouse("mousedown", 40)
+    expect(on.dispatch.mock.calls.flat()).toEqual([pheromone("hold", 40)])
+    expect(on.onAimEnd).toHaveBeenCalledOnce()
+  })
+
   it("cancels with the right button or Escape", () => {
     mouse("mousedown", 5, { button: 2 })
     expect(key("Escape").defaultPrevented).toBe(true)
@@ -221,10 +242,16 @@ describe("touch", () => {
     expect(on.dispatch).not.toHaveBeenCalled()
   })
 
-  it("ignores a drag or an interrupted touch", () => {
+  it("sends a group with a drag and ignores an interrupted touch", () => {
     finger("down", 1, 40)
     finger("move", 1, 80)
+    vi.advanceTimersByTime(450)
     finger("up", 1, 80)
+    expect(on.dispatch).toHaveBeenCalledExactlyOnceWith({
+      ...pheromone("attract", 80),
+      from: { x: 40, y: 50 },
+    })
+    on.dispatch.mockClear()
     finger("down", 1, 40)
     finger("cancel", 1, 40)
     vi.advanceTimersByTime(450)

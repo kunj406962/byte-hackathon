@@ -16,7 +16,7 @@ import type {
 } from "@/core/types"
 import { countPopulation } from "@/core/world"
 import { ABILITIES, DIRECTED_EVOLUTION } from "@/gameplay/tuning"
-import { getGameplayView } from "@/gameplay/view"
+import { getGameplayView, signalAt } from "@/gameplay/view"
 import type { OnlineSession } from "@/net/client"
 
 import type { MatchInfo, Screen, Ui } from "./context"
@@ -190,6 +190,17 @@ export function createMatch(ui: Ui) {
     ui.refresh()
   }
 
+  function onHold() {
+    if (!viewer() || !running()) return
+    if (services.view.aiming === "hold") return onAimEnd()
+    if (live!.session.clock?.paused)
+      return deny("Resume the match to give commands")
+    live!.tool = null
+    services.view.aiming = "hold"
+    ui.sound.play("select")
+    ui.refresh()
+  }
+
   function onAimEnd() {
     services.view.aiming = null
     ui.refresh()
@@ -201,7 +212,7 @@ export function createMatch(ui: Ui) {
     if (!id || !view || view.stance === stance) return
     if (view.stanceCooldown > 0)
       return deny(
-        `You can change stance again in ${Math.ceil(view.stanceCooldown)} seconds`,
+        `You can change priority again in ${Math.ceil(view.stanceCooldown)} seconds`,
       )
     if (send({ type: "SET_STANCE", speciesId: id, stance }))
       ui.sound.play("select")
@@ -282,19 +293,31 @@ export function createMatch(ui: Ui) {
     } else if (id && (event.key === "Enter" || event.key === "Backspace")) {
       const { aiming } = services.view
       if (aiming && event.key === "Enter") {
-        send({
-          type: "ACTIVATE_ABILITY",
-          speciesId: id,
-          abilityId: aiming,
-          position: at,
-        })
+        send(
+          aiming === "hold"
+            ? {
+                type: "PLACE_PHEROMONE",
+                speciesId: id,
+                position: at,
+                mode: "hold",
+              }
+            : {
+                type: "ACTIVATE_ABILITY",
+                speciesId: id,
+                abilityId: aiming,
+                position: at,
+              },
+        )
         onAimEnd()
       } else
         send({
           type: "PLACE_PHEROMONE",
           speciesId: id,
           position: at,
-          mode: event.key === "Enter" ? "attract" : "repel",
+          mode:
+            event.key === "Enter"
+              ? signalAt(live.session.world(), id, at)
+              : "repel",
         })
     } else return
     event.preventDefault()
@@ -491,8 +514,11 @@ export function createMatch(ui: Ui) {
     if (services.view.aiming)
       return html`<p class="banner aim">
         <span
-          >Pick a spot in the dish for
-          ${ABILITY_TEXT[services.view.aiming].name}.</span
+          >${
+            services.view.aiming === "hold"
+              ? "Pick the ground to hold."
+              : `Pick a spot in the dish for ${ABILITY_TEXT[services.view.aiming].name}.`
+          }</span
         >
         <button type="button" class="quiet" @click=${onAimEnd}>
           Cancel (Esc)
@@ -610,6 +636,7 @@ export function createMatch(ui: Ui) {
                 aiming,
                 pops: live!.pops,
                 onAbility,
+                onHold,
                 onStance,
               })
             : html`<div class="watch-bar">
@@ -709,6 +736,7 @@ export function createMatch(ui: Ui) {
     onAbility,
     onOfferChoice,
     onStanceNext,
+    onHold,
     onPause,
     onSelect,
     onAimEnd,

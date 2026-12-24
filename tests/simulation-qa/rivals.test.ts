@@ -22,7 +22,7 @@ import {
 
 function begin(seed: number, difficulty: Difficulty = "normal") {
   const world = createMatchWorld(personalityMatch(seed, "coral", difficulty))
-  // Without hotspots, feeding is the only income and the books must balance exactly.
+  // Without permanent hotspots, feeding and surge prizes are the only income and the books must balance exactly.
   world.hotspots = []
   beginMatch(world)
   return world
@@ -35,12 +35,15 @@ describe("rival AI", () => {
       const world = begin(3, difficulty)
       const readyAt = new Map<string, number>()
       const spent: Record<string, number> = {}
+      const won: Record<string, number> = {}
       const stances = new Map<string, { stance: string; since: number }>()
       let casts = 0
       while (world.match.phase === "running") {
         advanceMatch(world, TUNING.tick)
         const t = world.match.elapsedSeconds
         for (const e of world.events) {
+          if (e.type === "prize")
+            won[e.speciesId] = (won[e.speciesId] ?? 0) + e.dna
           if (e.type !== "ability") continue
           casts++
           const key = `${e.speciesId} ${e.abilityId}`
@@ -56,7 +59,8 @@ describe("rival AI", () => {
         for (const { id } of world.config.colonies) {
           const { dna, stance } = world.species[id]!
           expect(dna).toBe(
-            Math.floor(world.counters[id]!.feeds / FEEDS_PER_DNA) -
+            Math.floor(world.counters[id]!.feeds / FEEDS_PER_DNA) +
+              (won[id] ?? 0) -
               (spent[id] ?? 0),
           )
           expect(dna).toBeGreaterThanOrEqual(0)

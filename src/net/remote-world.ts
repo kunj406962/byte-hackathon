@@ -357,6 +357,7 @@ function born(birth: Birth, speciesId: SpeciesId): Organism {
     reproduceCooldown: 1,
     behavior: "explore",
     targetId: null,
+    orderId: null,
     helpId: null,
     allies: 0,
     flock: { x: 0, y: 0 },

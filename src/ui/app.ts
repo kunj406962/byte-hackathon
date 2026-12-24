@@ -365,6 +365,7 @@ export function createApp(root: HTMLElement, services: AppServices) {
     onAbility: match.onAbility,
     onOfferChoice: match.onOfferChoice,
     onStanceNext: match.onStanceNext,
+    onHold: match.onHold,
     onPause: match.onPause,
     onSelect: match.onSelect,
     onAimEnd: match.onAimEnd,

@@ -21,12 +21,19 @@ import type {
   Hazard,
   Nutrient,
   Organism,
+  Pheromone,
   PheromoneMode,
   Point,
   SpeciesId,
   WorldState,
 } from "./types"
-import { biomeOf, clampToArena, placeNutrient, spawnOrganism } from "./world"
+import {
+  biomeOf,
+  clampToArena,
+  countPopulation,
+  placeNutrient,
+  spawnOrganism,
+} from "./world"
 
 type Lookup<T> = Map<string, T>
 
@@ -72,15 +79,60 @@ export function placePheromone(
   mode: PheromoneMode,
   radius = TUNING.pheromone.radius,
   seconds = TUNING.pheromone.seconds,
+  from?: Point,
 ) {
-  world.pheromones.push({
-    id: `p${world.nextId++}`,
-    speciesId,
-    position: clampToArena(world, position, 0),
-    mode,
-    radius,
-    expiresAt: world.time + seconds,
-  })
+  const { merge } = TUNING.pheromone
+  const at = clampToArena(world, position, 0)
+  let marker = world.pheromones.find(
+    (p) =>
+      p.speciesId === speciesId &&
+      p.mode === mode &&
+      dist2(p.position, at) < merge ** 2,
+  )
+  if (marker) marker.expiresAt = world.time + seconds
+  else {
+    marker = {
+      id: `p${world.nextId++}`,
+      speciesId,
+      position: at,
+      mode,
+      radius,
+      expiresAt: world.time + seconds,
+    }
+    world.pheromones.push(marker)
+  }
+  recruit(world, marker, from)
+}
+
+/** Eating or fighting; a lured or idle cell loses nothing by being called. */
+const WORKING = new Set<Behavior>(["forage", "hunt", "defend"])
+
+/** Calls the group around `from`, or else the nearest share of the colony not already coming. */
+function recruit(world: WorldState, marker: Pheromone, from?: Point) {
+  const { gather, minCells, busy } = TUNING.pheromone
+  const share = marker.mode === "attract" ? gather : TUNING.pheromone.share
+  const own = world.organisms.filter((o) => o.speciesId === marker.speciesId)
+  const near = (at: Point) =>
+    own.filter((o) => dist2(o.position, at) < marker.radius ** 2)
+  // Scattering cancels whatever the cells there were told to do.
+  if (marker.mode === "repel") {
+    for (const o of near(marker.position)) o.orderId = null
+    return
+  }
+  const called = from
+    ? near(from)
+    : own
+        .filter((o) => o.orderId !== marker.id)
+        .map((o) => ({
+          o,
+          far:
+            Math.sqrt(dist2(o.position, marker.position)) +
+            (marker.mode === "attract" && WORKING.has(o.behavior) ? busy : 0),
+        }))
+        .sort((a, b) => a.far - b.far || a.o.seq - b.o.seq)
+        .slice(0, Math.max(minCells, Math.round(own.length * share)))
+        .map(({ o }) => o)
+  for (const o of called) o.orderId = marker.id
 }
 
 /** Bloodlust, directed evolution, toxic bloom, nutrient bloom or famine for `seconds`. */
@@ -125,6 +177,8 @@ interface Colony {
   regeneration: number
   migration: Effect | null
   stance: (typeof STANCES)["balanced"]
+  /** Upkeep factor from the colony's own size. */
+  crowding: number
   /** Hostile toxin and every hazard, from its first warning. */
   dangers: Danger[]
 }
@@ -138,6 +192,7 @@ interface Tick {
   colonies: Record<SpeciesId, Colony>
   organisms: Organism[]
   byId: Lookup<Organism>
+  markers: Lookup<Pheromone>
   nutrients: Lookup<Nutrient>
   cells: Grid
   food: Grid
@@ -175,8 +230,12 @@ function readColonies(world: WorldState) {
       regeneration: 0,
       migration: null,
       stance: STANCES[species.stance],
+      crowding: 1,
       dangers: [...world.hazards],
     }
+  const { from, upkeep } = TUNING.crowding
+  for (const [id, count] of Object.entries(countPopulation(world)))
+    colonies[id]!.crowding = 1 + upkeep * Math.max(0, count - from)
   for (const effect of world.effects) {
     if (effect.kind === "toxic-bloom" && effect.position) {
       const team = colonies[effect.speciesId ?? ""]?.team
@@ -227,6 +286,7 @@ export function stepWorld(world: WorldState, rng: Rng) {
     colonies: readColonies(world),
     organisms,
     byId: new Map(organisms.map((o) => [o.id, o])),
+    markers: new Map(world.pheromones.map((p) => [p.id, p])),
     nutrients: new Map(world.nutrients.map((n) => [n.id, n])),
     cells,
     food,
@@ -262,7 +322,8 @@ export function stepWorld(world: WorldState, rng: Rng) {
     const colony = t.colonies[o.speciesId]!
     if (colony.dormant || colony.neutral) continue
     const { maxEnergy, reproThreshold } = phenotype(o.genome)
-    if (o.reproduceCooldown <= 0 && o.energy >= maxEnergy * reproThreshold)
+    const ready = Math.min(0.98, reproThreshold * colony.stance.divide)
+    if (o.reproduceCooldown <= 0 && o.energy >= maxEnergy * ready)
       divide(world, o, rng, colony.evolution)
   }
 
@@ -292,7 +353,7 @@ function dread(world: WorldState, o: Organism, traits: Traits, zone: Danger) {
   return clamp(harm / TUNING.danger.panic, 0, 1)
 }
 
-const inZone = (p: Point, zone: Danger) =>
+const inZone = (p: Point, zone: Pick<Danger, "position" | "radius">) =>
   dist2(p, zone.position) < zone.radius ** 2
 
 function decide(t: Tick, o: Organism) {
@@ -313,16 +374,34 @@ function decide(t: Tick, o: Organism) {
   const forbidding = colony.dangers.filter(
     (zone) => dread(world, o, traits, zone) > hunger,
   )
+  const order = t.markers.get(o.orderId ?? "")
+  if (!order) o.orderId = null
+  const { snack, arrive } = TUNING.pheromone
+  const atPost = order && dist2(o.position, order.position) < arrive * arrive
+  const insight = order
+    ? Math.max(traits.insight, TUNING.pheromone.insight)
+    : traits.insight
   let food: Nutrient | null = null
   let foodD2 = range2
+  const left2 = order ? dist2(o.position, order.position) : 0
   t.food.near(x, y, range, (index) => {
     const n = world.nutrients[index]!
     let d2 = dist2(o.position, n.position)
     if (d2 >= foodD2 || n.energy <= 0) return
-    if (traits.insight) {
+    // Called cells feed at the marker and eat their way toward it, never away from it.
+    if (
+      order &&
+      hunger < 0.9 &&
+      !inZone(n.position, order) &&
+      (atPost ||
+        d2 > snack * snack ||
+        dist2(n.position, order.position) > left2)
+    )
+      return
+    if (insight) {
       // A meal others are already after counts as further away.
       const others = (t.claims.get(n.id) ?? 0) - Number(o.targetId === n.id)
-      d2 *= (1 + traits.insight * others) ** 2
+      d2 *= (1 + insight * others) ** 2
       if (d2 >= foodD2) return
     }
     for (const zone of forbidding) if (inZone(n.position, zone)) return
@@ -393,7 +472,8 @@ function decide(t: Tick, o: Organism) {
   const wounded = o.health / traits.maxHealth < 0.35
   // Relative strength: my damage × (my health + half my visible friends') vs all visible enemies.
   const power = traits.damage * (1 + bloodlust) * (o.health + allyHealth * 0.5)
-  const outmatched = threat > power * 1.3
+  const outmatched =
+    threat > power * (order?.mode === "hunt" ? TUNING.pheromone.nerve : 1.3)
   const bold = foe && !outmatched && !wounded
   // Mobbing: an enemy close to my group (not just to me) is worth fighting when I have company.
   const near = (p: Point) =>
@@ -403,12 +483,11 @@ function decide(t: Tick, o: Organism) {
     (near(o.position) ||
       (friends >= TUNING.swarm.mobAllies &&
         near({ x: x + o.flock.x, y: y + o.flock.y })))
-  const attract = world.pheromones.find(
+  const scare = world.pheromones.find(
     (p) =>
       p.speciesId === o.speciesId &&
-      p.mode === "attract" &&
-      dist2(o.position, p.position) <
-        Math.max(p.radius * 2, TUNING.pheromone.recruit) ** 2,
+      p.mode === "repel" &&
+      inZone(o.position, p),
   )
   const decoy = traits.decoyImmune
     ? undefined
@@ -433,9 +512,18 @@ function decide(t: Tick, o: Organism) {
     const appetite =
       traits.aggression * 1.6 + bloodlust * TUNING.bloodlust.hunt + hunger * 0.3
     // Grazers eat plants only; everyone else hunts by temperament.
-    if (!colony.harmless) consider(appetite * stance.hunt, "hunt", foe.id)
+    if (!colony.harmless && order?.mode !== "hold")
+      consider(
+        order?.mode === "hunt" ? 1.3 : appetite * stance.hunt,
+        "hunt",
+        foe.id,
+      )
     if (threatened && !t.colonies[foe.speciesId]!.harmless)
-      consider(0.7 * stance.defend, "defend", foe.id)
+      consider(
+        order?.mode === "hold" ? 1.6 : 0.7 * stance.defend,
+        "defend",
+        foe.id,
+      )
   }
   if (
     foe &&
@@ -449,7 +537,12 @@ function decide(t: Tick, o: Organism) {
       foe.id,
     )
   if (decoy) consider(0.8, "lured", decoy.id)
-  if (attract) consider(0.85, "rally", attract.id)
+  // A call outranks grazing until a cell is hungry, and running for its life always outranks a call.
+  // Attackers and guards stay where they were sent; gathered cells are free again on arrival.
+  if (order && !atPost) consider(0.85, "rally", order.id)
+  else if (order && order.mode !== "attract") consider(0.28, "rally", order.id)
+  else if (order && !meal) o.orderId = null
+  if (scare) consider(1.7, "flee", scare.id)
   if (migration) consider(9, "migrate", migration.id)
   o.behavior = behavior
   o.targetId = targetId
@@ -501,7 +594,7 @@ function targetOf(t: Tick, o: Organism): Point | null {
     case "forage":
       return t.nutrients.get(id)?.position ?? null
     case "rally":
-      return t.world.pheromones.find((p) => p.id === id)?.position ?? null
+      return t.markers.get(id)?.position ?? null
     case "migrate": {
       // Cells settle around the point, each in its own place, instead of piling onto it.
       const at = t.world.effects.find((e) => e.id === id)?.position
@@ -518,7 +611,8 @@ function targetOf(t: Tick, o: Organism): Point | null {
     case "defend":
     case "flee": {
       const other = t.byId.get(id)
-      return other && other.health > 0 ? other.position : null
+      if (!other) return t.markers.get(id)?.position ?? null
+      return other.health > 0 ? other.position : null
     }
     default:
       return null
@@ -544,7 +638,7 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
     dx = (sign * (target.x - o.position.x)) / len
     dy = (sign * (target.y - o.position.y)) / len
     // Retreat toward the swarm so prey regroup into a defensible cluster.
-    if (o.behavior === "flee" && flockLen > 1) {
+    if (o.behavior === "flee" && flockLen > 1 && t.byId.has(o.targetId!)) {
       dx += (o.flock.x / flockLen) * TUNING.swarm.retreatToGroup
       dy += (o.flock.y / flockLen) * TUNING.swarm.retreatToGroup
     }
@@ -569,17 +663,15 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
     dy += (o.align.y / alignLen) * steer.alignment * drill
   }
 
-  // Own-species pheromones: attract pulls gently even when not rallying, repel always pushes away.
+  // A scatter marker always pushes its own colony away.
   for (const p of world.pheromones) {
-    if (p.speciesId !== o.speciesId) continue
+    if (p.speciesId !== o.speciesId || p.mode !== "repel") continue
     const d2 = dist2(o.position, p.position)
     if (d2 >= p.radius ** 2 || d2 === 0) continue
     const d = Math.sqrt(d2)
-    const w =
-      ((steer.pheromone * (1 - d / p.radius)) / d) *
-      (p.mode === "attract" ? 0.3 : -1)
-    dx += (p.position.x - o.position.x) * w
-    dy += (p.position.y - o.position.y) * w
+    const w = (steer.pheromone * (1 - d / p.radius)) / d
+    dx += (o.position.x - p.position.x) * w
+    dy += (o.position.y - p.position.y) * w
   }
 
   // Out of poison and away from ground about to erupt, unless the meal there was worth it.
@@ -637,6 +729,10 @@ function move(t: Tick, o: Organism, push: Float64Array, index: number) {
   if (o.behavior === "migrate") {
     maxSpeed *= TUNING.migration.speed
     effort *= TUNING.migration.moveCost
+  }
+  if (o.behavior === "rally") {
+    maxSpeed *= TUNING.pheromone.speed
+    effort *= TUNING.pheromone.moveCost
   }
   for (const film of t.biofilms)
     if (dist2(o.position, film.position!) < film.radius! ** 2)
@@ -749,7 +845,11 @@ function interact(t: Tick, o: Organism) {
   let guard =
     1 -
     (TUNING.cooperation.shelter * target.allies) / TUNING.cooperation.packSize
+  guard *= theirs.stance.harm
   if (theirs.dormant) guard *= TUNING.dormancy.mitigation
+  const post = t.markers.get(target.orderId ?? "")
+  if (post?.mode === "hold" && inZone(target.position, post))
+    guard *= TUNING.pheromone.holdGuard
   for (const film of t.biofilms)
     if (
       t.colonies[film.speciesId!]?.team === theirs.team &&
@@ -760,7 +860,9 @@ function interact(t: Tick, o: Organism) {
     }
   o.attackCooldown = TUNING.combat.cooldown
   o.energy -= traits.attackCost * (1 + mine.bloodlust)
-  target.health -= traits.damage * (1 + mine.bloodlust) * pack * guard
+  const flank =
+    target.targetId === o.id || theirs.dormant ? 1 : TUNING.combat.flank
+  target.health -= traits.damage * (1 + mine.bloodlust) * pack * flank * guard
   target.lastHarm = "combat"
   if (target.health <= 0) {
     target.killerId = o.id
@@ -785,6 +887,7 @@ function metabolize(t: Tick, o: Organism) {
   // Kin huddle: a cooperative cell in company idles cheaply, alone it does not.
   if (traits.huddle)
     burn *= 1 - (traits.huddle * o.allies) / TUNING.cooperation.packSize
+  burn *= colony.crowding * colony.stance.upkeep
   if (colony.dormant) burn *= TUNING.dormancy.burn
   o.energy -= burn * dt
   if (o.energy <= 0) {

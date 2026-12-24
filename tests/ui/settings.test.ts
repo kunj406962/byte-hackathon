@@ -21,7 +21,22 @@ describe("settings", () => {
     expect(parsed.masterVolume).toBe(DEFAULT_SETTINGS.masterVolume)
     expect(parsed.muted).toBe(true)
     expect(parsed.palette).toBe("standard")
-    expect(new Set(Object.values(parsed.keys)).size).toBe(10)
+    expect(new Set(Object.values(parsed.keys)).size).toBe(
+      Object.keys(DEFAULT_SETTINGS.keys).length,
+    )
+  })
+
+  it("keeps a saved key map when a newer command would want one of its keys", () => {
+    const keys: Record<string, string> = {
+      ...DEFAULT_SETTINGS.keys,
+      ability1: "g",
+    }
+    delete keys.hold
+    const parsed = parseSettings({ keys })
+    expect(parsed.keys.ability1).toBe("g")
+    expect(new Set(Object.values(parsed.keys)).size).toBe(
+      Object.keys(DEFAULT_SETTINGS.keys).length,
+    )
   })
 
   it("refuses keys that are taken or have a fixed job", () => {

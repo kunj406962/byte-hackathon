@@ -5,6 +5,22 @@ Context recovery file. Update after every validated increment.
 - **Branch / worktree:** `feat/ascension` in `../byte-hackathon-ascension`
 - **Rollback:** tag `v0.1.0-hackathon` = `6cb81f4` = production `dpl_6jXbxrsLJKcYCKEDr1juEfy2P6vz` (bundle hash verified identical)
 
+## Gameplay overhaul (`feat/gameplay-enhancement`, worktree `../byte-hackathon-asc-fun`)
+
+Branched from `1148262`. Not merged, not deployed. Protocol and replay version 2.
+
+**Done: 1 player agency and match pacing.**
+
+- Problem found: every marker pulled the whole colony, so every active style won 0% of matches while an idle colony won 7% (42 matches each, three normal AIs).
+- A click now sends the nearest cells (attack when pressed on a rival), a repeat click calls more, a drag sends the grabbed group, right-click scatters, `G` holds ground. Flanking and holding matter in fights.
+- Priorities: Balanced, Harvest, Breed, Hunt, Survive, each with a cost. Rivals use the same local signals.
+- Pacing: crowded colonies pay more upkeep, corpses are smaller, scattered food thins out, and announced surges pay DNA to whoever holds them at closing time.
+- After, 42 matches each against three normal AIs (an even share is 25%): idle wins 17%, random clicks 2%, abilities only 26%, attentive play 24%. The winner is settled at 55% of the match (was 24%), the margin is 45% (was 75%), 2.9 of 4 colonies survive.
+- In mirror duels against the same strain using abilities only, attentive play wins 40 of 42. **Open:** signals decide duels but add nothing measurable in four-way matches yet; an earlier 45% there did not repeat.
+- Measure with `pnpm fun [seeds] [seconds] [strains|duels] [style]`. These are scripted stand-ins, not people.
+
+**Next:** 2 behaviour-changing adaptations and ability combinations; 3 biome objectives and balance; 4 feedback, onboarding, progression; 5 multiplayer and load verification. Bandwidth and server load have not been remeasured since the rules changed.
+
 ## Architecture decisions
 
 1. Server-authoritative: one headless Forge `Engine` per room on a Node WebSocket server; clients send intents, never state. Forge's `multiplayerMiddleware` is a client-side relay (each client applies its own events), so it cannot enforce authority and is not used.

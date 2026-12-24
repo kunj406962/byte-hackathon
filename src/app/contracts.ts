@@ -9,6 +9,7 @@ import type {
   Genome,
   MatchConfig,
   Personality,
+  Point,
   SpeciesId,
   WorldSnapshot,
 } from "../core/types"
@@ -275,6 +276,7 @@ export type KeyCommand =
   | "ability4"
   | "ability5"
   | "stanceNext"
+  | "hold"
   | "pause"
   | "zoomIn"
   | "zoomOut"
@@ -293,14 +295,19 @@ export interface Settings {
   keys: Record<KeyCommand, string>
 }
 
+/** What the next press on the dish places. */
+export type Aim = AbilityId | "hold"
+
 /** What the battlefield draws. Read every frame, so changes apply at once. */
 export interface BattlefieldView {
   session: Session | null
   settings: Settings
   /** Organism being inspected, ringed on the field. */
   selectedId: string | null
-  /** Ability waiting for a target: shows its area under the pointer. */
-  aiming: AbilityId | null
+  /** Ability or hold signal waiting for a target: shows its area under the pointer. */
+  aiming: Aim | null
+  /** A group being dragged from one place to another, in arena units. */
+  drag?: { from: Point; to: Point } | null
   /** CSS pixels the HUD covers above and below; the dish is fitted between them. */
   inset?: { top: number; bottom: number }
 }

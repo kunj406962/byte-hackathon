@@ -5,9 +5,11 @@ import type {
   Settings,
 } from "../app/contracts"
 import type { TacticalAction } from "../core/events"
+import type { Point } from "../core/types"
+import { signalAt } from "./view"
 
 const LONG_PRESS_MS = 400
-/** Client pixels a finger may drift and still be tapping. */
+/** Client pixels a press may drift and still be a tap. */
 const SLOP = 10
 /** Arrow keys, client pixels per second. */
 const KEY_PAN = 900
@@ -24,7 +26,8 @@ export interface PlayerInputOptions {
   canvas: HTMLCanvasElement
   battlefield: Battlefield
   /** Read on every event. While `aiming` is set, the next click or tap places that ability. */
-  view: Pick<BattlefieldView, "session" | "aiming">
+  /** `drag` is written here, for the battlefield to draw. */
+  view: Pick<BattlefieldView, "session" | "aiming" | "drag">
   getKeys: () => Settings["keys"]
   dispatch: (action: TacticalAction) => void
   /** Zero-based loadout slot. The owner casts it, or sets `view.aiming` if it needs a target. */
@@ -32,6 +35,8 @@ export interface PlayerInputOptions {
   /** Zero-based choice of the open mutation offer. */
   onOfferChoice: (index: number) => void
   onStanceNext: () => void
+  /** Arms the hold signal, as `onAbility` arms a targeted ability. */
+  onHold: () => void
   onPause: () => void
   /** Organism to inspect, or null for empty water. */
   onSelect: (id: string | null) => void
@@ -53,6 +58,7 @@ export function bindPlayerInput({
   onAbility,
   onOfferChoice,
   onStanceNext,
+  onHold,
   onPause,
   onSelect,
   onAimEnd,
@@ -70,16 +76,57 @@ export function bindPlayerInput({
     if (!speciesId || inspect)
       onSelect(battlefield.pick(position.x, position.y))
     else if (view.aiming) {
-      const abilityId = view.aiming
-      dispatch({ type: "ACTIVATE_ABILITY", speciesId, abilityId, position })
+      const { aiming } = view
+      dispatch(
+        aiming === "hold"
+          ? { type: "PLACE_PHEROMONE", speciesId, position, mode: "hold" }
+          : {
+              type: "ACTIVATE_ABILITY",
+              speciesId,
+              abilityId: aiming,
+              position,
+            },
+      )
       onAimEnd()
     } else
       dispatch({
         type: "PLACE_PHEROMONE",
         speciesId,
         position,
-        mode: "attract",
+        mode: signalAt(view.session!.world(), speciesId, position),
       })
+  }
+
+  // A press picks a group up and the release sends it; without a drag it is a plain signal.
+  let grab: { x: number; y: number; from: Point } | null = null
+  function press(x: number, y: number) {
+    const from = battlefield.toWorld(x, y)
+    grab = from && { x, y, from }
+  }
+  function carry(x: number, y: number) {
+    if (!grab || !view.session?.viewerId) return
+    if (!view.drag && Math.hypot(x - grab.x, y - grab.y) <= SLOP * 2) return
+    const to = battlefield.toWorld(x, y)
+    if (to) view.drag = { from: grab.from, to }
+  }
+  function drop(x: number, y: number) {
+    const { drag } = view
+    const pressed = grab
+    letGo()
+    const speciesId = view.session?.viewerId
+    if (!pressed) return
+    if (!drag || !speciesId) return primary(x, y)
+    dispatch({
+      type: "PLACE_PHEROMONE",
+      speciesId,
+      position: drag.to,
+      mode: signalAt(view.session!.world(), speciesId, drag.to),
+      from: drag.from,
+    })
+  }
+  function letGo() {
+    grab = null
+    view.drag = null
   }
 
   /** The other action: stop aiming, or repel. */
@@ -111,13 +158,19 @@ export function bindPlayerInput({
         drag = { button, x: clientX, y: clientY }
       } else if (button === 2 || (button === 0 && event.ctrlKey))
         secondary(clientX, clientY)
-      else if (button === 0) primary(clientX, clientY, event.altKey)
+      else if (button === 0) {
+        // Placing an ability and inspecting cannot become a drag, so they answer at once.
+        if (event.altKey || view.aiming || !view.session.viewerId)
+          primary(clientX, clientY, event.altKey)
+        else press(clientX, clientY)
+      }
     },
     { signal },
   )
   window.addEventListener(
     "mousemove",
     ({ clientX, clientY }) => {
+      carry(clientX, clientY)
       if (!drag) return
       battlefield.pan(clientX - drag.x, clientY - drag.y)
       drag.x = clientX
@@ -127,8 +180,9 @@ export function bindPlayerInput({
   )
   window.addEventListener(
     "mouseup",
-    ({ button }) => {
+    ({ button, clientX, clientY }) => {
       if (button === drag?.button) drag = null
+      else if (button === 0) drop(clientX, clientY)
     },
     early,
   )
@@ -178,10 +232,12 @@ export function bindPlayerInput({
       const { pointerId: id, clientX: x, clientY: y } = event
       fingers.set(id, { x, y })
       endTap()
-      if (fingers.size > 1) return
+      if (fingers.size > 1) return letGo()
+      if (!view.aiming && view.session.viewerId) press(x, y)
       const timer = window.setTimeout(() => {
-        if (view.aiming) return // still choosing where to let go
+        if (view.aiming || view.drag) return // still choosing where to let go
         tap = null
+        letGo()
         secondary(x, y)
       }, LONG_PRESS_MS)
       tap = { id, x, y, timer }
@@ -201,18 +257,24 @@ export function bindPlayerInput({
           clientX: after.x,
           clientY: after.y,
         })
-      } else if (tap && !view.aiming && Math.hypot(x - tap.x, y - tap.y) > SLOP)
-        endTap()
+      } else {
+        carry(x, y)
+        if (tap && !view.aiming && Math.hypot(x - tap.x, y - tap.y) > SLOP)
+          endTap()
+      }
     },
     { signal },
   )
   window.addEventListener(
     "pointerup",
     ({ pointerId, clientX, clientY }) => {
-      fingers.delete(pointerId)
-      if (tap?.id !== pointerId) return
+      if (!fingers.delete(pointerId)) return
+      const tapped = tap?.id === pointerId
       endTap()
-      primary(clientX, clientY)
+      if (grab) {
+        if (tapped || view.drag) drop(clientX, clientY)
+        else letGo()
+      } else if (tapped) primary(clientX, clientY)
     },
     { signal },
   )
@@ -221,6 +283,7 @@ export function bindPlayerInput({
     ({ pointerId }) => {
       fingers.delete(pointerId)
       if (tap?.id === pointerId) endTap()
+      letGo()
     },
     { signal },
   )
@@ -255,6 +318,7 @@ export function bindPlayerInput({
     else if (command === "pause") onPause()
     else if (!view.session?.viewerId) return
     else if (command === "stanceNext") onStanceNext()
+    else if (command === "hold") onHold()
     else onAbility(Number(command.slice(-1)) - 1)
   }
 
@@ -318,6 +382,7 @@ export function bindPlayerInput({
     held.clear()
     fingers.clear()
     endTap()
+    letGo()
     drag = null
     space = "up"
   }

@@ -1,4 +1,12 @@
-import type { AbilityId, SpeciesId, Stance, WorldState } from "../core/types"
+import type {
+  AbilityId,
+  PheromoneMode,
+  Point,
+  SpeciesId,
+  Stance,
+  WorldSnapshot,
+  WorldState,
+} from "../core/types"
 import {
   abilityBlockedReason,
   cooldownRemaining,
@@ -63,4 +71,23 @@ export function getGameplayView(
     stance: world.species[speciesId]!.stance,
     stanceCooldown: cooldownRemaining(world, speciesId, "stance"),
   }
+}
+
+/** Arena units around a press in which a rival cell turns it into an attack. */
+const PRESS = 42
+
+/** What a plain press means here: attack rivals under it, otherwise gather. */
+export function signalAt(
+  world: WorldSnapshot,
+  speciesId: SpeciesId,
+  { x, y }: Point,
+): PheromoneMode {
+  const team = world.species[speciesId]?.team
+  return world.organisms.some(
+    (o) =>
+      world.species[o.speciesId]!.team !== team &&
+      (o.position.x - x) ** 2 + (o.position.y - y) ** 2 < PRESS ** 2,
+  )
+    ? "hunt"
+    : "attract"
 }

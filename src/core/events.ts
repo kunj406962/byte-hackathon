@@ -22,6 +22,8 @@ export type PlayerAction =
       speciesId: SpeciesId
       position: Point
       mode: PheromoneMode
+      /** Where the group is picked up; without it the nearest cells answer. */
+      from?: Point
     }
   | {
       type: "ACTIVATE_ABILITY"

@@ -23,10 +23,10 @@ import type {
   SpeciesId,
 } from "../core/types"
 import type { MutationOffer } from "../gameplay/state"
-import { ABILITY_IDS } from "../gameplay/tuning"
+import { ABILITY_IDS, PHEROMONE } from "../gameplay/tuning"
 
 /** Bump when messages, the frame format or simulation rules change: old tabs are told to reload. */
-export const PROTOCOL_VERSION = 1
+export const PROTOCOL_VERSION = 2
 
 export const MODES: readonly MatchMode[] = ["duel", "ffa", "teams", "custom"]
 export const QUEUES = ["duel", "ffa", "teams"] as const
@@ -214,8 +214,10 @@ function parseIntent(value: unknown): Intent | null {
   switch (v.type) {
     case "PLACE_PHEROMONE": {
       const position = parsePoint(v.position)
-      if (!position || (v.mode !== "attract" && v.mode !== "repel")) return null
-      return { type: v.type, position, mode: v.mode }
+      if (!position || !oneOf(PHEROMONE.modes, v.mode)) return null
+      if (v.from === undefined) return { type: v.type, position, mode: v.mode }
+      const from = parsePoint(v.from)
+      return from && { type: v.type, position, mode: v.mode, from }
     }
     case "ACTIVATE_ABILITY": {
       if (!oneOf(ABILITY_IDS, v.abilityId)) return null

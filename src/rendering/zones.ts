@@ -1,14 +1,24 @@
 // Everything with a place on the map that is not a cell: hazards, hotspots, ability areas and
 // pheromones. Arena units with y flipped; `px` is one CSS pixel in arena units.
+import type { Aim } from "../app/contracts"
 import { TUNING } from "../core/constants"
-import type { AbilityId, HazardKind, WorldSnapshot } from "../core/types"
-import { BIOFILM, CONVERSION, DECOY, TOXIC_BLOOM } from "../gameplay/tuning"
+import type { AbilityId, HazardKind, Surge, WorldSnapshot } from "../core/types"
+import {
+  BIOFILM,
+  CONVERSION,
+  DECOY,
+  PHEROMONE,
+  TOXIC_BLOOM,
+} from "../gameplay/tuning"
 import { ABILITY_COLORS, drawGlyph } from "./glyphs"
 import { fade } from "./palette"
 import { glow, surface } from "./sprites"
 
 const TAU = Math.PI * 2
 const FOOD = "#f3cf7a"
+const SURGE = "#ffe9a8"
+const HOLD = "#cfe3ff"
+const STRIKE = "#ff8b7a"
 export const HAZARD_COLORS: Record<HazardKind, string> = {
   toxin: "#a4d13a",
   vent: "#ff7a35",
@@ -151,12 +161,62 @@ function honeycomb(color: string) {
 
 // ---------- hotspots ----------
 
+/** Closing beams while it is announced, then a ring that runs down to closing time. */
+function drawSurge(
+  ctx: CanvasRenderingContext2D,
+  { opensAt, closesAt, prize }: Surge,
+  x: number,
+  y: number,
+  r: number,
+  now: number,
+  px: number,
+) {
+  const waiting = opensAt - now
+  ctx.strokeStyle = ctx.fillStyle = SURGE
+  ctx.lineCap = "round"
+  if (waiting > 0) {
+    const near = Math.max(0, 1 - waiting / TUNING.surge.warn)
+    light(ctx, SURGE, x, y, r * (0.5 + near), 0.25 + near * 0.5)
+    ctx.globalAlpha = 0.5 + near * 0.4
+    ctx.lineWidth = Math.max(1.6, 1.8 * px)
+    ctx.beginPath()
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * TAU
+      const from = r * (1.9 - near * 0.8)
+      ctx.moveTo(x + Math.cos(a) * from, y + Math.sin(a) * from)
+      ctx.lineTo(x + Math.cos(a) * (from + 14), y + Math.sin(a) * (from + 14))
+    }
+    ctx.stroke()
+    ring(ctx, x, y, r)
+  } else {
+    light(ctx, SURGE, x, y, r * 1.6, 0.6)
+    ctx.globalAlpha = 0.95
+    ctx.lineWidth = Math.max(3, 3.2 * px)
+    ctx.beginPath()
+    const left = Math.max(0, (closesAt - now) / (closesAt - opensAt))
+    ctx.arc(x, y, r + 7, -TAU / 4, -TAU / 4 + left * TAU)
+    ctx.stroke()
+  }
+  ctx.globalAlpha = 1
+  ctx.font = `600 ${Math.max(11, 12 * px)}px system-ui, sans-serif`
+  ctx.textAlign = "center"
+  ctx.fillText(
+    waiting > 0 ? `Surge in ${Math.ceil(waiting)}` : `+${prize} DNA`,
+    x,
+    y - r - 14 * Math.max(1, px),
+  )
+}
+
 export function drawHotspots({ ctx, world, time, px, colorOf }: Scene) {
   const { payoutSeconds } = TUNING.hotspot
   for (const spot of world.hotspots) {
     const x = spot.position.x
     const y = -spot.position.y
     const r = spot.radius
+    if (spot.surge) {
+      drawSurge(ctx, spot.surge, x, y, r, world.time, px)
+      if (spot.surge.opensAt > world.time) continue
+    }
     // Fertile ground: warm light and slow-turning grains.
     light(ctx, FOOD, x, y, r * 1.25, 0.5)
     ctx.fillStyle = FOOD
@@ -199,7 +259,7 @@ export function drawHotspots({ ctx, world, time, px, colorOf }: Scene) {
       ctx.lineTo(x + Math.cos(a) * (r + 3), y + Math.sin(a) * (r + 3))
     }
     ctx.stroke()
-    const share = Math.min(1, spot.held / payoutSeconds)
+    const share = spot.surge ? 0 : Math.min(1, spot.held / payoutSeconds)
     if (share > 0) {
       ctx.globalAlpha = 0.95
       ctx.lineWidth = Math.max(2.4, 2.6 * px)
@@ -631,9 +691,69 @@ export function drawFamine({ ctx, world }: Scene) {
 
 // ---------- pheromones ----------
 
+/** A shield outline, for holding ground. */
+function shield(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+) {
+  ctx.beginPath()
+  ctx.moveTo(x, y - s)
+  ctx.lineTo(x + s * 0.85, y - s * 0.55)
+  ctx.quadraticCurveTo(x + s * 0.8, y + s * 0.6, x, y + s)
+  ctx.quadraticCurveTo(x - s * 0.8, y + s * 0.6, x - s * 0.85, y - s * 0.55)
+  ctx.closePath()
+  ctx.stroke()
+}
+
+/** The group about to be sent, and where to. */
+export function drawDrag(
+  { ctx, world, px, time, colorOf }: Scene,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  speciesId: string | null,
+) {
+  if (!speciesId) return
+  const color = colorOf(speciesId)
+  const { radius } = PHEROMONE
+  ctx.strokeStyle = ctx.fillStyle = color
+  ctx.lineCap = "round"
+  ctx.lineWidth = Math.max(1.4, 1.6 * px)
+  ctx.globalAlpha = 0.9
+  ring(ctx, from.x, -from.y, radius)
+  ctx.beginPath()
+  for (const o of world.organisms) {
+    if (o.speciesId !== speciesId) continue
+    const { x, y } = o.position
+    if ((x - from.x) ** 2 + (y - from.y) ** 2 < radius * radius)
+      circle(ctx, x, -y, 11)
+  }
+  ctx.stroke()
+  const angle = Math.atan2(-(to.y - from.y), to.x - from.x)
+  ctx.setLineDash([10 * px, 7 * px])
+  ctx.lineDashOffset = -time * 40 * px
+  ctx.beginPath()
+  ctx.moveTo(from.x, -from.y)
+  ctx.lineTo(to.x, -to.y)
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.lineDashOffset = 0
+  ctx.beginPath()
+  for (const side of [-1, 1]) {
+    ctx.moveTo(to.x, -to.y)
+    ctx.lineTo(
+      to.x - Math.cos(angle + side * 0.5) * 15 * px,
+      -to.y - Math.sin(angle + side * 0.5) * 15 * px,
+    )
+  }
+  ctx.stroke()
+  ctx.globalAlpha = 1
+}
+
 /**
- * Attract is round and draws inward; repel is a jagged star that pushes outward. The shapes differ
- * even in a still frame and without colour.
+ * Gathering is round and draws inward, scattering is a jagged star that pushes outward, an attack
+ * closes in as spikes and held ground wears a shield. They differ in a still frame without colour.
  */
 export function drawPheromones({
   ctx,
@@ -653,6 +773,43 @@ export function drawPheromones({
     const y = -p.position.y
     const color = colorOf(p.speciesId)
     ctx.strokeStyle = ctx.fillStyle = color
+    if (p.mode === "hunt" || p.mode === "hold") {
+      const big = Math.max(1, px)
+      const strike = p.mode === "hunt"
+      light(ctx, strike ? STRIKE : HOLD, x, y, p.radius, 0.45 * strength)
+      ctx.globalAlpha = 0.9 * strength
+      ctx.lineWidth = Math.max(1.8, 2 * px)
+      if (strike) {
+        const t = still ? 0.5 : (time * 1.4) % 1
+        ctx.beginPath()
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * TAU
+          const tip = 10 * big + (1 - t) * p.radius * 0.45
+          const cos = Math.cos(a)
+          const sin = Math.sin(a)
+          ctx.moveTo(
+            x + cos * (tip + 16) - sin * 5,
+            y + sin * (tip + 16) + cos * 5,
+          )
+          ctx.lineTo(x + cos * tip, y + sin * tip)
+          ctx.lineTo(
+            x + cos * (tip + 16) + sin * 5,
+            y + sin * (tip + 16) - cos * 5,
+          )
+        }
+        ctx.stroke()
+        ctx.strokeStyle = STRIKE
+        ring(ctx, x, y, 6 * big)
+      } else {
+        ring(ctx, x, y, p.radius)
+        ctx.globalAlpha = 0.35 * strength
+        ring(ctx, x, y, p.radius - 6)
+        ctx.globalAlpha = strength
+        ctx.strokeStyle = HOLD
+        shield(ctx, x, y, 11 * big)
+      }
+      continue
+    }
     if (p.mode === "attract") {
       light(ctx, color, x, y, p.radius, 0.6 * strength)
       ctx.lineWidth = Math.max(1, 1.3 * px)
@@ -722,14 +879,15 @@ const RADII: Partial<Record<AbilityId, number>> = {
 /** The area an ability will cover, under the pointer. */
 export function drawAim(
   { ctx, px, time }: Scene,
-  ability: AbilityId,
+  ability: Aim,
   at: { x: number; y: number },
 ) {
-  const color = ABILITY_COLORS[ability]
+  const hold = ability === "hold"
+  const color = hold ? HOLD : ABILITY_COLORS[ability]
   const x = at.x
   const y = -at.y
   // Migration has a destination, not an area.
-  const r = RADII[ability] ?? 30
+  const r = hold ? PHEROMONE.radius : (RADII[ability] ?? 30)
   ctx.strokeStyle = ctx.fillStyle = color
   ctx.globalAlpha = 0.12
   ctx.beginPath()
@@ -751,6 +909,7 @@ export function drawAim(
   ctx.stroke()
   ctx.lineWidth = 1.7 * px
   ctx.lineCap = "round"
-  drawGlyph(ctx, ability, x, y, 10 * px)
+  if (hold) shield(ctx, x, y, 10 * px)
+  else drawGlyph(ctx, ability, x, y, 10 * px)
   ctx.globalAlpha = 1
 }

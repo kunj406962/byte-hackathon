@@ -3,7 +3,8 @@
 import { html } from "@inglorious/web"
 import { nothing } from "lit-html"
 
-import type { Session } from "@/app/contracts"
+import type { Aim, Session } from "@/app/contracts"
+import { arcOf } from "@/core/environment"
 import type { SandboxTool } from "@/core/events"
 import { ADAPTATIONS, phenotype } from "@/core/genetics"
 import type {
@@ -64,6 +65,20 @@ const speedPicker = (
   >
 `
 
+/** One line under the clock: the biome at first, then what the match is about right now. */
+function phaseLine(world: WorldSnapshot) {
+  const next = world.hotspots.find((h) => h.surge)?.surge
+  if (next) {
+    const wait = next.opensAt - world.time
+    return wait > 0
+      ? `Surge in ${Math.ceil(wait)} s`
+      : `Surge pays in ${Math.ceil(Math.max(0, next.closesAt - world.time))} s`
+  }
+  const { phase } = arcOf(world)
+  if (phase === "growth") return biomeOf(world).name
+  return phase === "contest" ? "Food is thinning" : "Food is scarce"
+}
+
 export function topBar(
   ui: Ui,
   options: {
@@ -93,7 +108,7 @@ export function topBar(
           >${clock(Math.ceil(left))}</strong
         >
         <span
-          >${biomeOf(world).name}${
+          >${phaseLine(world)}${
             options.latencyMs === null
               ? ""
               : `, ${Math.round(options.latencyMs)} ms`
@@ -255,9 +270,10 @@ export function dock(
   ui: Ui,
   view: GameplayView,
   options: {
-    aiming: AbilityId | null
+    aiming: Aim | null
     pops: readonly DnaPop[]
     onAbility: (slot: number) => void
+    onHold: () => void
     onStance: (stance: Stance) => void
   },
 ) {
@@ -275,7 +291,7 @@ export function dock(
             >`,
         )}
       </div>
-      <div class="stances" role="group" aria-label="Stance">
+      <div class="stances" role="group" aria-label="Colony priority">
         ${STANCE_IDS.map(
           (stance) =>
             html`<button
@@ -293,6 +309,17 @@ export function dock(
               ${STANCE_TEXT[stance].name}
             </button>`,
         )}
+        <button
+          type="button"
+          class="hold"
+          data-signal="hold"
+          aria-pressed=${options.aiming === "hold" ? "true" : "false"}
+          aria-label="Hold ground"
+          title="Send the nearest cells to guard a spot. They take 30% less harm there. (${keyName(keys.hold)})"
+          @click=${options.onHold}
+        >
+          <kbd>${keyName(keys.hold)}</kbd> Hold
+        </button>
       </div>
       <div class="abilities" role="group" aria-label="Abilities">
         ${view.abilities.map((ability, slot) => {
@@ -511,7 +538,7 @@ export function minimap(
   options: {
     cursor: Point | null
     commands: boolean
-    aiming: AbilityId | null
+    aiming: Aim | null
     inspecting: boolean
     onInspect: () => void
     onLook: (at: Point) => void
@@ -533,8 +560,12 @@ export function minimap(
   const label = !options.commands
     ? "Minimap. Arrow keys move the view."
     : options.aiming
-      ? `Minimap. Arrow keys move the target, Enter releases ${ABILITY_TEXT[options.aiming].name}.`
-      : "Minimap. Arrow keys move a marker, Enter calls your colony there, Backspace drives it away."
+      ? `Minimap. Arrow keys move the target, Enter ${
+          options.aiming === "hold"
+            ? "sends cells to hold it"
+            : `releases ${ABILITY_TEXT[options.aiming].name}`
+        }.`
+      : "Minimap. Arrow keys move a marker, Enter sends the nearest cells there, Backspace scatters cells around it."
   return html`
     <section class="map" aria-label="Map">
       <div

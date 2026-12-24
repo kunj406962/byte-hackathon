@@ -136,10 +136,12 @@ function placePheromone(
   world: WorldState,
   action: Extract<PlayerAction, { type: "PLACE_PHEROMONE" }>,
 ): ActionResult {
-  const { speciesId, position, mode } = action
+  const { speciesId, position, mode, from } = action
   if (!isSpecies(world, speciesId)) return reject("unknown-species")
-  if (mode !== "attract" && mode !== "repel") return reject("invalid-action")
+  if (!PHEROMONE.modes.includes(mode)) return reject("invalid-action")
   if (!isInsideArena(world, position)) return reject("invalid-position")
+  if (from !== undefined && !isInsideArena(world, from))
+    return reject("invalid-position")
   if (!isRunning(world)) return reject("not-running")
   if (cooldownRemaining(world, speciesId, "pheromone") > 0)
     return reject("on-cooldown")
@@ -160,6 +162,7 @@ function placePheromone(
     mode,
     PHEROMONE.radius,
     PHEROMONE.durationSeconds,
+    from,
   )
   startCooldown(world, speciesId, "pheromone", PHEROMONE.placeCooldownSeconds)
   return ok

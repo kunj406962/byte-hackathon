@@ -5,6 +5,7 @@ import type {
   Difficulty,
   Genome,
   Personality,
+  PheromoneMode,
 } from "../core/types"
 import type { MutationChoice } from "./state"
 
@@ -15,9 +16,10 @@ export const FEEDS_PER_DNA = 6
 /** Authoritative pheromone rules; gameplay passes radius and duration to core's placePheromone. */
 export const PHEROMONE = {
   radius: 90,
-  durationSeconds: 4,
+  durationSeconds: 7,
   placeCooldownSeconds: 0.4,
-  maxPerSpecies: 3,
+  maxPerSpecies: 4,
+  modes: ["attract", "hunt", "hold", "repel"] as readonly PheromoneMode[],
 } as const
 
 /** Measured (6 seeds x 90 s, recast when affordable): 0.5 / 8 s / 5 DNA gave 70 player kills vs 17
@@ -181,6 +183,8 @@ export interface PersonalityProfile {
   thinkSeconds: number
   /** DNA it keeps back for emergencies. */
   reserve: number
+  /** How often it looks for a signal to give when it thinks. */
+  steers: number
   loadout: readonly AbilityId[]
   /** How much this personality likes each ability; 0.5 when missing. */
   taste: Partial<Record<AbilityId, number>>
@@ -195,6 +199,7 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
     blurb: "Hunts the nearest colony it can beat.",
     thinkSeconds: 3.5,
     reserve: 0,
+    steers: 0.9,
     loadout: [
       "bloodlust",
       "directed-evolution",
@@ -220,6 +225,7 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
     blurb: "Divides early and spreads across the dish.",
     thinkSeconds: 4,
     reserve: 0,
+    steers: 0.5,
     loadout: [
       "mitosis",
       "directed-evolution",
@@ -245,6 +251,7 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
     blurb: "Holds together, heals and waits for others to fail.",
     thinkSeconds: 4.5,
     reserve: 6,
+    steers: 0.6,
     loadout: [
       "mitosis",
       "directed-evolution",
@@ -270,6 +277,7 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
     blurb: "Takes hotspots and lives off the DNA they pay.",
     thinkSeconds: 4,
     reserve: 4,
+    steers: 0.9,
     loadout: [
       "conversion",
       "mitosis",
@@ -295,6 +303,7 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
     blurb: "Follows other people's fights and eats what is left.",
     thinkSeconds: 3.5,
     reserve: 3,
+    steers: 0.7,
     loadout: [
       "decoy",
       "toxic-bloom",
@@ -320,6 +329,7 @@ export const PERSONALITY_PROFILES: Record<Personality, PersonalityProfile> = {
     blurb: "Reads the match and answers whoever is ahead.",
     thinkSeconds: 3,
     reserve: 2,
+    steers: 1,
     loadout: [
       "directed-evolution",
       "toxic-bloom",

@@ -265,14 +265,15 @@ describe("pheromones", () => {
         position: target,
         mode,
       })
-    for (let i = 0; i < 40; i++) engine.update(0.1)
-    return meanDistance(
-      world().organisms.filter((o) => o.speciesId === "player"),
-      target,
-    )
+    for (let i = 0; i < 20; i++) engine.update(0.1)
+    // Only the nearest part of the colony is called, so judge the nearest cells.
+    const own = world()
+      .organisms.filter((o) => o.speciesId === "player")
+      .sort((a, b) => meanDistance([a], target) - meanDistance([b], target))
+    return meanDistance(own.slice(0, 4), target)
   }
 
-  it("attraction pulls the colony toward the marker and repulsion pushes it away, versus no marker", () => {
+  it("a gather marker brings cells closer, a scatter marker does not, versus no marker", () => {
     const control = distanceAfter()
     expect(distanceAfter("attract")).toBeLessThan(control)
     expect(distanceAfter("repel")).toBeGreaterThan(distanceAfter("attract"))

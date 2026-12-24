@@ -45,11 +45,22 @@ export const createHelp = (ui: Ui): Screen => ({
             <dl class="controls">
               <div>
                 <dt>Click or tap the dish</dt>
-                <dd>Call your colony to that spot</dd>
+                <dd>
+                  Send the nearest cells there, or attack if you press on a
+                  rival. Click again to call more
+                </dd>
+              </div>
+              <div>
+                <dt>Drag across the dish</dt>
+                <dd>Send the group you grabbed to where you let go</dd>
+              </div>
+              <div>
+                <dt>${key(keys.hold)}</dt>
+                <dd>Hold ground: guards there take 30% less harm</dd>
               </div>
               <div>
                 <dt>Right-click or press and hold</dt>
-                <dd>Drive your colony away from it</dd>
+                <dd>Scatter your cells away from it</dd>
               </div>
               <div>
                 <dt>Magnifier, or Alt+click</dt>
@@ -69,7 +80,7 @@ export const createHelp = (ui: Ui): Screen => ({
               </div>
               <div>
                 <dt>${key(keys.stanceNext)}</dt>
-                <dd>Change stance</dd>
+                <dd>Change what the colony lives for</dd>
               </div>
               <div>
                 <dt>
@@ -86,7 +97,7 @@ export const createHelp = (ui: Ui): Screen => ({
               </div>
               <div>
                 <dt>Tab to the minimap</dt>
-                <dd>Arrow keys move a marker, Enter calls the colony there</dd>
+                <dd>Arrow keys move a marker, Enter sends cells there</dd>
               </div>
             </dl>
           </section>
@@ -99,7 +110,7 @@ export const createHelp = (ui: Ui): Screen => ({
             </p>
           </section>
           <section>
-            <h2>Stances</h2>
+            <h2>Priorities</h2>
             <dl class="controls">
               ${STANCE_IDS.map(
                 (id) =>

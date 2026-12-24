@@ -345,7 +345,8 @@ describe("pheromones", () => {
       expect(act(world, bad)).toEqual({ ok: false, reason: "invalid-position" })
     for (let i = 0; i < PHEROMONE.maxPerSpecies + 2; i++) {
       at(world, 10 + i)
-      expect(act(world, place(100 + i * 10))).toEqual({ ok: true })
+      // Far enough apart that no two merge into one marker.
+      expect(act(world, place(100 + i * 60))).toEqual({ ok: true })
     }
     expect(act(world, place(50))).toEqual({ ok: false, reason: "on-cooldown" })
     const mine = world.pheromones.filter((p) => p.speciesId === "player")
@@ -353,7 +354,7 @@ describe("pheromones", () => {
     expect(mine.at(-1)).toMatchObject({
       radius: PHEROMONE.radius,
       expiresAt: world.time + PHEROMONE.durationSeconds,
-      position: { x: 100 + (PHEROMONE.maxPerSpecies + 1) * 10, y: 300 },
+      position: { x: 100 + (PHEROMONE.maxPerSpecies + 1) * 60, y: 300 },
     })
   })
 })
@@ -398,8 +399,7 @@ describe("rival AI", () => {
           PERSONALITY_PROFILES[world.species[id]!.personality].loadout,
         ).toContain(key)
     }
-    // Rivals only ever mark retreats.
-    for (const p of world.pheromones) expect(p.mode).toBe("repel")
+    for (const p of world.pheromones) expect(PHEROMONE.modes).toContain(p.mode)
     // Rivals think every few seconds rather than every tick.
     const nextActs = Object.values(gameplay(world).rivalNextActAt)
     expect(Math.max(...nextActs)).toBeGreaterThan(10)

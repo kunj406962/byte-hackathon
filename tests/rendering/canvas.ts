@@ -94,6 +94,7 @@ export function viewOf(
         ability4: "4",
         ability5: "5",
         stanceNext: "tab",
+        hold: "g",
         pause: " ",
         zoomIn: "+",
         zoomOut: "-",

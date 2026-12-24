@@ -51,6 +51,7 @@ export interface Losses {
 }
 
 export function createObserver() {
+  let surgeAt = -1
   let lastTick = -1
   let processed = 0
   let nextId = 0
@@ -112,7 +113,21 @@ export function createObserver() {
           })
         else if (event.type === "environment")
           say(...HAZARD_LINE[event.kind], now, event.kind !== "bloom")
-        else if (event.type === "discovery") {
+        else if (event.type === "surge") {
+          // Border surges open together and make one line.
+          if (surgeAt !== event.opensAt)
+            say(
+              "A surge is rising. Hold it when it closes for DNA",
+              "info",
+              now,
+              true,
+            )
+          surgeAt = event.opensAt
+        } else if (event.type === "prize") {
+          if (event.speciesId === followId)
+            say(`You held the surge: +${event.dna} DNA`, "good", now, true)
+          else say(`${name(event.speciesId)} held a surge`, "bad", now)
+        } else if (event.type === "discovery") {
           const trait = ADAPTATIONS[event.adaptationId].name
           if (event.speciesId === followId)
             say(`Your cells grew ${trait}`, "good", now, true)

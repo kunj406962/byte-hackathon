@@ -50,11 +50,95 @@ export function driftAt(world: WorldState, { x, y }: Point): Point | null {
   return { x: -dy * pull, y: dx * pull }
 }
 
+/** Where a match stands: time to grow, time to fight over surges, and the hungry finish. */
+export function arcOf(world: {
+  readonly time: number
+  readonly config: { readonly durationSeconds: number }
+}) {
+  const { contest, final, early, late } = TUNING.arc
+  const done = Math.min(1, world.time / world.config.durationSeconds)
+  const fall = Math.max(0, (done - contest) / (1 - contest))
+  return {
+    phase:
+      done < contest
+        ? ("growth" as const)
+        : done < final
+          ? ("contest" as const)
+          : ("final" as const),
+    plenty: early + (late - early) * fall,
+  }
+}
+
+/** Surges alternate between the centre and every border at once, so no seat is ever nearer. */
+function raiseSurges(world: WorldState, final: boolean) {
+  const { warn, open, radius, prize } = TUNING.surge
+  const centre = world.arena.radius
+  const colonies = world.config.colonies.length
+  const middle = world.surges++ % 2 === 0
+  const angle = -Math.PI / 2 + Math.PI / colonies
+  const spots = middle
+    ? [{ x: centre, y: centre }]
+    : mirrored(world, {
+        x: centre + cos(angle) * centre * 0.6,
+        y: centre + sin(angle) * centre * 0.6,
+      })
+  const opensAt = world.time + warn
+  for (const at of spots) {
+    const position = clampToArena(world, at, 0)
+    world.hotspots.push({
+      id: `s${world.nextId++}`,
+      position,
+      radius,
+      ownerId: null,
+      held: 0,
+      surge: {
+        opensAt,
+        closesAt: opensAt + open,
+        // The borders together hold half as much again as the centre does.
+        prize: Math.round((prize * (final ? 1.5 : 1)) / (middle ? 1 : 1.5)),
+        food:
+          TUNING.surge.spawnPerSecond *
+          areaScale(world) *
+          (middle ? 1 : 1.5 / colonies),
+      },
+    })
+    world.events.push({ type: "surge", position, opensAt })
+  }
+}
+
+function tickSurges(world: WorldState, final: boolean) {
+  const { every, everyFinal, warn, open } = TUNING.surge
+  const now = world.time
+  if (world.hotspots.some((h) => h.surge && h.surge.closesAt <= now)) {
+    for (const { surge, ownerId, position } of world.hotspots) {
+      if (!surge || surge.closesAt > now || !ownerId) continue
+      world.species[ownerId]!.dna += surge.prize
+      world.events.push({
+        type: "prize",
+        position,
+        speciesId: ownerId,
+        dna: surge.prize,
+      })
+    }
+    world.hotspots = world.hotspots.filter(
+      (h) => !h.surge || h.surge.closesAt > now,
+    )
+  }
+  if (now < world.nextSurgeAt) return
+  world.nextSurgeAt = now + (final ? everyFinal : every)
+  // One that could not pay out before the end would be a trap.
+  if (now + warn + open <= world.config.durationSeconds + 0.1)
+    raiseSurges(world, final)
+}
+
 export function tickEnvironment(world: WorldState, rng: Rng) {
   const biome = biomeOf(world)
   const now = world.time
   const dt = TUNING.tick
   const scale = areaScale(world)
+  const { phase, plenty } = arcOf(world)
+
+  tickSurges(world, phase === "final")
 
   // Expired hazards; eruptions fertilise the ground they burned.
   if (world.hazards.some((h) => h.endsAt <= now)) {
@@ -76,7 +160,7 @@ export function tickEnvironment(world: WorldState, rng: Rng) {
   const { spawnPerSecond, max } = TUNING.nutrient
   const room = max * scale * biome.nutrients.max
   world.nutrientBudget +=
-    spawnPerSecond * scale * biome.nutrients.spawn * (1 - famine) * dt
+    spawnPerSecond * scale * biome.nutrients.spawn * plenty * (1 - famine) * dt
   while (world.nutrientBudget >= 1) {
     world.nutrientBudget -= 1
     if (world.nutrients.length < room) spawnNutrient(world, rng)
@@ -88,9 +172,13 @@ export function tickEnvironment(world: WorldState, rng: Rng) {
       rng.random() < effect.strength * dt
     )
       spawnNutrient(world, rng, effect.position, effect.radius ?? 60)
-  for (const spot of world.hotspots)
-    if (rng.random() < TUNING.hotspot.spawnPerSecond * (1 - famine) * dt)
-      spawnNutrient(world, rng, spot.position, spot.radius * 0.8)
+  for (const { surge, position, radius } of world.hotspots) {
+    if (surge && surge.opensAt > now) continue
+    // Famine never spoils a surge.
+    const rate = surge?.food ?? TUNING.hotspot.spawnPerSecond * (1 - famine)
+    if (rng.random() < rate * dt)
+      spawnNutrient(world, rng, position, radius * 0.8)
+  }
 
   if (biome.current.kind !== "none")
     for (const nutrient of world.nutrients) {
@@ -181,6 +269,7 @@ function contestHotspots(world: WorldState) {
   const seconds = HOTSPOT_EVERY * TUNING.tick
   const { minCells, payoutSeconds, dna } = TUNING.hotspot
   for (const spot of world.hotspots) {
+    if (spot.surge && spot.surge.opensAt > world.time) continue
     const cells = new Map<string, number>()
     const teams = new Map<number, number>()
     for (const o of world.organisms) {
@@ -213,6 +302,7 @@ function contestHotspots(world: WorldState) {
       })
     }
     spot.held += seconds
+    if (spot.surge) continue
     if (spot.held < payoutSeconds) continue
     spot.held -= payoutSeconds
     world.species[leader]!.dna += dna

@@ -115,11 +115,16 @@ export function createSound(getSettings: () => Settings) {
           if (event.kind !== "bloom") heard.add("hazard")
           continue
         }
+        if (event.type === "surge") {
+          heard.add("start")
+          continue
+        }
         const mine = event.speciesId === viewerId
         if (event.type === "ability") heard.add(mine ? "ability" : "threat")
         else if (!mine) continue
         else if (event.type === "discovery" || event.type === "branch")
           heard.add("discovery")
+        else if (event.type === "prize") heard.add("discovery")
         else if (event.type !== "hotspot") heard.add(event.type)
       }
       for (const cue of heard) play(cue, distance)

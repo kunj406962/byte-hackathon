@@ -316,7 +316,8 @@ describe("what abilities do", () => {
     ticks(world, 3)
     expect(fooled.behavior).toBe("lured")
     for (const cell of [wise, far, own]) expect(cell.behavior).not.toBe("lured")
-    placePheromone(world, "c1", { x: 700, y: 400 }, "attract", 90, 4)
+    const goal = { x: 700, y: 400 }
+    placePheromone(world, "c1", goal, "attract", 90, 4, fooled.position)
     ticks(world, 3)
     expect(fooled.behavior).toBe("rally")
   })
@@ -327,7 +328,7 @@ describe("what abilities do", () => {
     const travel = (migrating: boolean) => {
       const world = lab("migration")
       const cell = add(world, "c0", strain({}), CENTRE, 60)
-      world.nutrients = [{ id: "n", position: { x: 380, y: 400 }, energy: 15 }]
+      world.nutrients = [{ id: "n", position: { x: 350, y: 400 }, energy: 15 }]
       if (migrating) use(world, cast("migration", goal))
       else placePheromone(world, "c0", goal, "attract", 90, 9)
       const { energy } = cell
@@ -461,7 +462,7 @@ describe("stances", () => {
       return sum / count
     }
     expect(spread("defend")).toBeLessThan(spread("balanced"))
-    expect(spread("spread")).toBeGreaterThan(spread("balanced"))
+    expect(spread("breed")).toBeGreaterThan(spread("balanced"))
   })
 
   it("all trade something", () => {
