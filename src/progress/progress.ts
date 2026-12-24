@@ -4,6 +4,7 @@ import type {
   Progress,
   SavedStrain,
 } from "../app/contracts"
+import { type KeyValue, safeStorage, trySave } from "../app/storage"
 import { isLoadout } from "../core/config"
 import { ADAPTATIONS, isGenome } from "../core/genetics"
 import type { SpeciesId, WorldSnapshot } from "../core/types"
@@ -110,7 +111,7 @@ export function readSaved(text: string | null): Saved {
 
 /** The player's saved data, kept in this browser. */
 export function createProgress(
-  storage: Pick<Storage, "getItem" | "setItem"> | null = safeStorage(),
+  storage: KeyValue | null = safeStorage(),
   replayStore: ReplayStore = browserReplayStore(),
 ): Progress {
   const saved = readSaved(storage?.getItem(KEY) ?? null)
@@ -123,11 +124,7 @@ export function createProgress(
   const { profile } = saved
 
   function commit() {
-    try {
-      storage?.setItem(KEY, JSON.stringify(saved))
-    } catch {
-      // Full or blocked storage: this visit still works from memory.
-    }
+    trySave(storage, KEY, JSON.stringify(saved))
     listeners.forEach((listener) => listener())
   }
 
@@ -315,12 +312,4 @@ export function createProgress(
     },
   }
   return progress
-}
-
-function safeStorage() {
-  try {
-    return globalThis.localStorage ?? null
-  } catch {
-    return null
-  }
 }

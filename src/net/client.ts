@@ -1,5 +1,6 @@
 import type { NetClient, NetState, ReplayFile, Session } from "../app/contracts"
 import { REPLAY_VERSION } from "../app/replay"
+import { type KeyValue, safeStorage, trySave } from "../app/storage"
 import type { TacticalAction } from "../core/events"
 import type { SpeciesId, WorldSnapshot } from "../core/types"
 import type { Rejection } from "../gameplay/actions"
@@ -25,8 +26,14 @@ export type OnlineSession = Session & {
   readonly ratingChange: number | null
 }
 
-/** `url` is the match server's `ws(s)://…/ws` address. */
-export function createNetClient(url: string): NetClient {
+/**
+ * `url` is the match server's `ws(s)://…/ws` address. Storage holds the player's identity: one per
+ * browser, so a second tab takes the seat over instead of adding a player.
+ */
+export function createNetClient(
+  url: string,
+  storage: KeyValue | null = safeStorage(),
+): NetClient {
   let state: NetState = {
     status: "offline",
     me: null,
@@ -69,7 +76,7 @@ export function createNetClient(url: string): NetClient {
     socket = ws
     heardAt = performance.now()
     ws.onopen = () => {
-      const token = readToken()
+      const token = storage?.getItem(TOKEN_KEY)
       const hello: ClientMessage = {
         t: "hello",
         v: PROTOCOL_VERSION,
@@ -143,7 +150,7 @@ export function createNetClient(url: string): NetClient {
     switch (message.t) {
       case "welcome":
         attempt = 0
-        writeToken(message.token)
+        trySave(storage, TOKEN_KEY, message.token)
         update({
           status: "online",
           me: {
@@ -314,19 +321,3 @@ const isIntent = (action: {
   action.type === "ACTIVATE_ABILITY" ||
   action.type === "SELECT_MUTATION" ||
   action.type === "SET_STANCE"
-
-// One identity per browser: a second tab takes the seat over instead of adding a player.
-function readToken() {
-  try {
-    return localStorage.getItem(TOKEN_KEY)
-  } catch {
-    return null
-  }
-}
-function writeToken(token: string) {
-  try {
-    localStorage.setItem(TOKEN_KEY, token)
-  } catch {
-    // Storage is blocked: the player is new on every visit.
-  }
-}

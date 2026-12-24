@@ -41,13 +41,10 @@ export const makeRoom = (
   { ranked = false, matched = false, store = new MemoryStore() } = {},
 ) => ({
   store,
-  room: new Room(
-    "ABCDE",
-    { ...DEFAULT_SETTINGS, ...settings },
-    store,
+  room: new Room("ABCDE", { ...DEFAULT_SETTINGS, ...settings }, store, {
     ranked,
     matched,
-  ),
+  }),
 })
 
 /** Ticks a room at a virtual 30 Hz until `until` or the match ends. */

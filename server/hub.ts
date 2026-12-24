@@ -18,7 +18,7 @@ import { Bucket } from "./limits"
 import { log } from "./log"
 import { Player } from "./player"
 import { ratingWindow, START_RATING } from "./rating"
-import { type Refusal, Room } from "./room"
+import { type Refusal, Room, type RoomOptions } from "./room"
 import type { Store } from "./store"
 import { Tokens } from "./tokens"
 
@@ -33,6 +33,8 @@ export interface HubOptions {
   maxConnections: number
   /** Several people can share one address, but not hundreds. */
   maxPerAddress?: number
+  /** Time between everyone being ready and the start. */
+  countdownMs?: number
 }
 
 type Mode = QueueView["mode"]
@@ -445,8 +447,7 @@ export class Hub {
   private createRoom(
     player: Player,
     settings: RoomSettings,
-    ranked = false,
-    matched = false,
+    options: RoomOptions = {},
   ): Room | null {
     if (this.draining) {
       this.refuseNew(player)
@@ -466,14 +467,11 @@ export class Hub {
         () => ROOM_LETTERS[randomInt(ROOM_LETTERS.length)],
       ).join("")
     while (this.rooms.has(code))
-    const room = new Room(
-      code,
-      sized(settings),
-      this.options.store,
-      ranked,
-      matched,
-      (players) => this.requeue(room, players),
-    )
+    const room = new Room(code, sized(settings), this.options.store, {
+      ...options,
+      countdownMs: this.options.countdownMs,
+      requeue: (players) => this.requeue(room, players),
+    })
     this.rooms.set(code, room)
     return room
   }
@@ -538,12 +536,10 @@ export class Hub {
       biome: BIOME_IDS[randomInt(BIOME_IDS.length)]!,
       fillWithAi: mode !== "duel",
     }
-    const room = this.createRoom(
-      tickets[0]!.player,
-      settings,
-      mode === "duel",
-      true,
-    )
+    const room = this.createRoom(tickets[0]!.player, settings, {
+      ranked: mode === "duel",
+      matched: true,
+    })
     if (!room) {
       for (const { player } of tickets) {
         this.unqueue(player)
