@@ -17,7 +17,7 @@ import {
 import { Bucket } from "./limits"
 import { log } from "./log"
 import { Player } from "./player"
-import { ratingWindow } from "./rating"
+import { ratingWindow, START_RATING } from "./rating"
 import { type Refusal, Room } from "./room"
 import type { Store } from "./store"
 import { Tokens } from "./tokens"
@@ -222,13 +222,12 @@ export class Hub {
     const known = message.token ? this.tokens.verify(message.token) : null
     const { id, token } = this.tokens.issue(known ?? undefined)
     const name = message.name || `Culture ${randomInt(100, 1000)}`
-    let rating: number
+    let rating = START_RATING
     try {
       rating = await this.options.store.rating(id)
     } catch (error) {
-      log("error", "player.load-failed", { error: String(error) })
-      socket.close(1011, "Try again")
-      return
+      // Playing matters more than showing the right number; results still add up when saved.
+      log("error", "rating.load-failed", { error: String(error) })
     }
     if (socket.readyState !== 1) return
 

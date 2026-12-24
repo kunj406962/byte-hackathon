@@ -149,6 +149,15 @@ describe("connecting", () => {
     await until(() => huge.closed() === 1009)
   })
 
+  it("lets people play while the database is down", async () => {
+    const store = new MemoryStore()
+    store.rating = () => Promise.reject(new Error("down"))
+    await serve({ store })
+    const ann = join("Ann")
+    await online(ann)
+    expect(ann.state.me).toMatchObject({ rating: 1000 })
+  })
+
   it("limits connections in total and per address", async () => {
     await serve({ maxConnections: 2 })
     await raw()

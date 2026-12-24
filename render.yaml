@@ -1,0 +1,36 @@
+# Match server. The browser build is served by Vercel; this only runs the WebSocket service.
+services:
+  - type: web
+    name: swarm-match-server
+    runtime: node
+    plan: free
+    branch: main
+    buildFilter:
+      paths:
+        [
+          server/**,
+          src/**,
+          scripts/node.config.ts,
+          package.json,
+          pnpm-lock.yaml,
+        ]
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false && pnpm build:server
+    startCommand: node dist-server/index.js
+    healthCheckPath: /healthz
+    maxShutdownDelaySeconds: 60
+    envVars:
+      - key: NODE_VERSION
+        value: "26"
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: SHUTDOWN_GRACE_MS
+        value: "55000"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        value: https://swarm-byte-hackathon.vercel.app
+      # Optional: a Postgres with supabase/migrations applied makes ratings permanent.
+      - key: DATABASE_URL
+        sync: false
