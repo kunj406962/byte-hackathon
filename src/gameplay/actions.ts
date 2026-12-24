@@ -1,24 +1,42 @@
 // Gameplay owns DNA, eligibility, costs, cooldowns, mutation choice and command validation.
 // Physical and biological execution goes through core seams (world.effects, pheromones, mitosis),
 // so there is one effect list and one simulation loop.
-import { ARENA, GENES, SPECIES_IDS } from "../core/constants"
-import type { PlayerAction } from "../core/events"
+import { createRng } from "@inglorious/utils/math/rng.js"
+
+import { GENES, STANCES } from "../core/constants"
+import { addHazards } from "../core/environment"
+import type { PlayerAction, SandboxTool } from "../core/events"
+import { cos, sin } from "../core/maths"
 import {
   addEffect,
   placePheromone as placeCorePheromone,
   triggerMitosis,
 } from "../core/simulation"
-import type { AbilityId, Point, SpeciesId, WorldState } from "../core/types"
+import type {
+  AbilityId,
+  Point,
+  SpeciesId,
+  Stance,
+  WorldState,
+} from "../core/types"
+import { isInDish, placeNutrient, spawnNutrient } from "../core/world"
 import { runRivals } from "./rivals"
 import { mulberry32 } from "./rng"
-import { ensureGameplay, gameplayOf, type MutationOffer } from "./state"
+import type { MutationOffer } from "./state"
 import {
   ABILITIES,
+  BIOFILM,
   BLOODLUST,
+  CONVERSION,
+  DECOY,
   DIRECTED_EVOLUTION,
+  DORMANCY,
   FEEDS_PER_DNA,
+  MIGRATION,
   MUTATION_POOL,
   PHEROMONE,
+  REGENERATION,
+  STANCE_COOLDOWN,
   TOXIC_BLOOM,
 } from "./tuning"
 
@@ -34,6 +52,7 @@ export type Rejection =
   | "offer-open"
   | "no-offer"
   | "unknown-mutation"
+  | "not-in-loadout"
 
 export type ActionResult = { ok: true } | { ok: false; reason: Rejection }
 
@@ -42,13 +61,13 @@ const reject = (reason: Rejection): ActionResult => ({ ok: false, reason })
 
 export const now = (world: WorldState) => world.match.elapsedSeconds
 export const isRunning = (world: WorldState) => world.match.phase === "running"
-const isSpecies = (value: unknown): value is SpeciesId =>
-  typeof value === "string" &&
-  (SPECIES_IDS as readonly string[]).includes(value)
+/** A competing colony; wildlife takes no commands. */
+const isSpecies = (world: WorldState, value: unknown): value is SpeciesId =>
+  typeof value === "string" && Object.hasOwn(world.gameplay.cooldowns, value)
 const isAbility = (value: unknown): value is AbilityId =>
   typeof value === "string" && Object.hasOwn(ABILITIES, value)
 
-export function isInsideArena(p: unknown): p is Point {
+export function isInsideArena(world: WorldState, p: unknown): p is Point {
   if (typeof p !== "object" || p === null) return false
   const { x, y } = p as Partial<Point>
   return (
@@ -56,10 +75,7 @@ export function isInsideArena(p: unknown): p is Point {
     typeof y === "number" &&
     Number.isFinite(x) &&
     Number.isFinite(y) &&
-    x >= 0 &&
-    x <= ARENA.width &&
-    y >= 0 &&
-    y <= ARENA.height
+    isInDish(world, { x, y })
   )
 }
 
@@ -70,7 +86,7 @@ export function cooldownRemaining(
 ): number {
   return Math.max(
     0,
-    (gameplayOf(world).cooldowns[speciesId][key] ?? 0) - now(world),
+    (world.gameplay.cooldowns[speciesId]![key] ?? 0) - now(world),
   )
 }
 
@@ -80,20 +96,19 @@ function startCooldown(
   key: string,
   seconds: number,
 ) {
-  ensureGameplay(world).gameplay.cooldowns[speciesId][key] =
-    now(world) + seconds
+  world.gameplay.cooldowns[speciesId]![key] = now(world) + seconds
 }
 
 export function openOffer(
   world: WorldState,
   speciesId: SpeciesId,
 ): MutationOffer | null {
-  const offer = gameplayOf(world).offers[speciesId]
+  const offer = world.gameplay.offers[speciesId]
   return offer && offer.expiresAt > now(world) ? offer : null
 }
 
 function spend(world: WorldState, speciesId: SpeciesId, cost: number) {
-  const species = world.species[speciesId]
+  const species = world.species[speciesId]!
   species.dna = Math.max(0, species.dna - cost)
 }
 
@@ -105,10 +120,15 @@ export function abilityBlockedReason(
 ): Rejection | null {
   if (!isRunning(world)) return "not-running"
   const ability = ABILITIES[abilityId]
+  if (!world.species[speciesId]!.loadout.includes(abilityId))
+    return "not-in-loadout"
   if (cooldownRemaining(world, speciesId, abilityId) > 0) return "on-cooldown"
-  if (world.species[speciesId].dna < ability.dnaCost) return "insufficient-dna"
+  if (world.species[speciesId]!.dna < ability.dnaCost) return "insufficient-dna"
   if (abilityId === "directed-evolution" && openOffer(world, speciesId))
     return "offer-open"
+  // An extinct colony cannot spend its bank on spoiling the match for the rest.
+  if (!world.organisms.some((o) => o.speciesId === speciesId))
+    return "no-eligible-organisms"
   return null
 }
 
@@ -117,9 +137,9 @@ function placePheromone(
   action: Extract<PlayerAction, { type: "PLACE_PHEROMONE" }>,
 ): ActionResult {
   const { speciesId, position, mode } = action
-  if (!isSpecies(speciesId)) return reject("unknown-species")
+  if (!isSpecies(world, speciesId)) return reject("unknown-species")
   if (mode !== "attract" && mode !== "repel") return reject("invalid-action")
-  if (!isInsideArena(position)) return reject("invalid-position")
+  if (!isInsideArena(world, position)) return reject("invalid-position")
   if (!isRunning(world)) return reject("not-running")
   if (cooldownRemaining(world, speciesId, "pheromone") > 0)
     return reject("on-cooldown")
@@ -146,7 +166,7 @@ function placePheromone(
 }
 
 function pickChoices(world: WorldState) {
-  const gameplay = ensureGameplay(world).gameplay
+  const gameplay = world.gameplay
   const random = mulberry32((world.seed + gameplay.counter++ * 7919) >>> 0)
   const pool = [...MUTATION_POOL]
   for (let i = pool.length - 1; i > 0; i--) {
@@ -161,13 +181,15 @@ function activateAbility(
   action: Extract<PlayerAction, { type: "ACTIVATE_ABILITY" }>,
 ): ActionResult {
   const { speciesId, abilityId, position } = action
-  if (!isSpecies(speciesId)) return reject("unknown-species")
+  if (!isSpecies(world, speciesId)) return reject("unknown-species")
   if (!isAbility(abilityId)) return reject("invalid-action")
-  if (abilityId === "toxic-bloom" && !isInsideArena(position))
+  if (ABILITIES[abilityId].targeted && !isInsideArena(world, position))
     return reject("invalid-position")
   const blocked = abilityBlockedReason(world, speciesId, abilityId)
   if (blocked) return reject(blocked)
 
+  // Copied, so a caller cannot move a zone after placing it.
+  const at = position && { x: position.x, y: position.y }
   switch (abilityId) {
     case "bloodlust":
       // One bloodlust per species: replace rather than stack.
@@ -186,7 +208,7 @@ function activateAbility(
         {
           kind: "toxic-bloom",
           speciesId,
-          position: { x: position!.x, y: position!.y },
+          position: at,
           radius: TOXIC_BLOOM.radius,
           strength: TOXIC_BLOOM.strength,
         },
@@ -200,12 +222,63 @@ function activateAbility(
       break
     case "directed-evolution":
       // Opening the menu is free; DNA and cooldown are charged when a choice is picked.
-      ensureGameplay(world).gameplay.offers[speciesId] = {
+      world.gameplay.offers[speciesId] = {
         choices: pickChoices(world),
         expiresAt: now(world) + DIRECTED_EVOLUTION.offerSeconds,
       }
       return ok
+    case "dormancy":
+      addEffect(
+        world,
+        { kind: "dormancy", speciesId, strength: 1 },
+        DORMANCY.durationSeconds,
+      )
+      break
+    case "biofilm":
+      addEffect(
+        world,
+        {
+          kind: "biofilm",
+          speciesId,
+          position: at,
+          radius: BIOFILM.radius,
+          strength: 1,
+        },
+        BIOFILM.durationSeconds,
+      )
+      break
+    case "decoy":
+      addEffect(
+        world,
+        {
+          kind: "decoy",
+          speciesId,
+          position: at,
+          radius: DECOY.radius,
+          strength: 1,
+        },
+        DECOY.durationSeconds,
+      )
+      break
+    case "migration":
+      addEffect(
+        world,
+        { kind: "migration", speciesId, position: at, strength: 1 },
+        MIGRATION.durationSeconds,
+      )
+      break
+    case "regeneration":
+      addEffect(
+        world,
+        { kind: "regeneration", speciesId, strength: REGENERATION.strength },
+        REGENERATION.durationSeconds,
+      )
+      break
+    case "conversion":
+      convert(world, speciesId, at!)
+      break
   }
+  world.events.push({ type: "ability", speciesId, abilityId })
   spend(world, speciesId, ABILITIES[abilityId].dnaCost)
   startCooldown(
     world,
@@ -216,12 +289,86 @@ function activateAbility(
   return ok
 }
 
+function convert(world: WorldState, speciesId: SpeciesId, at: Point) {
+  const inside = (p: Point) =>
+    (p.x - at.x) ** 2 + (p.y - at.y) ** 2 < CONVERSION.radius ** 2
+  const { team } = world.species[speciesId]!
+  let seeds: number = CONVERSION.seeds
+  world.effects = world.effects.filter((effect) => {
+    const hostile =
+      effect.kind === "toxic-bloom" &&
+      effect.position &&
+      inside(effect.position) &&
+      world.species[effect.speciesId ?? ""]?.team !== team
+    if (hostile) seeds += CONVERSION.perToxin
+    return !hostile
+  })
+  for (const nutrient of world.nutrients)
+    if (nutrient.corpse && inside(nutrient.position))
+      nutrient.energy *= CONVERSION.corpseFactor
+  // An even ring needs no randomness and reads as deliberate.
+  for (let k = 0; k < seeds; k++) {
+    const angle = (k / seeds) * Math.PI * 2
+    placeNutrient(world, {
+      x: at.x + cos(angle) * CONVERSION.radius * 0.55,
+      y: at.y + sin(angle) * CONVERSION.radius * 0.55,
+    })
+  }
+}
+
+function setStance(
+  world: WorldState,
+  { speciesId, stance }: { speciesId: SpeciesId; stance: Stance },
+): ActionResult {
+  if (!isSpecies(world, speciesId)) return reject("unknown-species")
+  if (typeof stance !== "string" || !Object.hasOwn(STANCES, stance))
+    return reject("invalid-action")
+  if (!isRunning(world)) return reject("not-running")
+  if (world.species[speciesId]!.stance === stance) return reject("ignored")
+  if (cooldownRemaining(world, speciesId, "stance") > 0)
+    return reject("on-cooldown")
+  world.species[speciesId]!.stance = stance
+  startCooldown(world, speciesId, "stance", STANCE_COOLDOWN)
+  return ok
+}
+
+const SANDBOX_DNA = 10
+
+function useSandboxTool(
+  world: WorldState,
+  { tool, position }: { tool: SandboxTool; position?: Point },
+): ActionResult {
+  if (!world.config.sandbox) return reject("ignored")
+  if (!isRunning(world)) return reject("not-running")
+  if (tool === "dna") {
+    for (const id of Object.keys(world.gameplay.cooldowns))
+      world.species[id]!.dna += SANDBOX_DNA
+    return ok
+  }
+  if (tool === "famine") {
+    addEffect(world, { kind: "famine", strength: 0.9 }, 15)
+    return ok
+  }
+  if (!isInsideArena(world, position)) return reject("invalid-position")
+  const at = { x: position.x, y: position.y }
+  if (tool === "food") {
+    const rng = createRng({ state: world.rngState })
+    for (let k = 0; k < 12; k++) spawnNutrient(world, rng, at, 50)
+    world.rngState = rng.getState()
+    return ok
+  }
+  if (tool !== "vent" && tool !== "frost" && tool !== "toxin")
+    return reject("invalid-action")
+  addHazards(world, tool, [at], { vent: 32, frost: 9, toxin: 14 }[tool])
+  return ok
+}
+
 function selectMutation(
   world: WorldState,
   action: Extract<PlayerAction, { type: "SELECT_MUTATION" }>,
 ): ActionResult {
   const { speciesId, mutationId } = action
-  if (!isSpecies(speciesId)) return reject("unknown-species")
+  if (!isSpecies(world, speciesId)) return reject("unknown-species")
   if (typeof mutationId !== "string") return reject("invalid-action")
   if (!isRunning(world)) return reject("not-running")
   const offer = openOffer(world, speciesId)
@@ -230,7 +377,7 @@ function selectMutation(
   if (!choice) return reject("unknown-mutation")
   if (cooldownRemaining(world, speciesId, "directed-evolution") > 0)
     return reject("on-cooldown")
-  if (world.species[speciesId].dna < DIRECTED_EVOLUTION.dnaCost)
+  if (world.species[speciesId]!.dna < DIRECTED_EVOLUTION.dnaCost)
     return reject("insufficient-dna")
 
   spend(world, speciesId, DIRECTED_EVOLUTION.dnaCost)
@@ -240,8 +387,8 @@ function selectMutation(
     "directed-evolution",
     DIRECTED_EVOLUTION.cooldownSeconds,
   )
-  const { gameplay } = ensureGameplay(world)
-  const modifier = gameplay.offspringModifier[speciesId]
+  const { gameplay } = world
+  const modifier = gameplay.offspringModifier[speciesId]!
   const cap = DIRECTED_EVOLUTION.maxGeneShift
   for (const gene of GENES)
     modifier[gene] = Math.max(
@@ -249,6 +396,11 @@ function selectMutation(
       Math.min(cap, modifier[gene] + (choice.delta[gene] ?? 0)),
     )
   gameplay.offers[speciesId] = null
+  world.events.push({
+    type: "ability",
+    speciesId,
+    abilityId: "directed-evolution",
+  })
   return ok
 }
 
@@ -266,6 +418,14 @@ export function applyGameplayAction(
       return activateAbility(world, action)
     case "SELECT_MUTATION":
       return selectMutation(world, action)
+    case "SET_STANCE":
+      return setStance(world, action)
+    case "SET_CONTROLLER":
+      if (!isSpecies(world, action.speciesId)) return reject("unknown-species")
+      world.species[action.speciesId]!.controller = action.controller
+      return ok
+    case "SANDBOX_TOOL":
+      return useSandboxTool(world, action)
     default:
       return reject("ignored")
   }
@@ -273,29 +433,29 @@ export function applyGameplayAction(
 
 /** Counts one feed for a species; every FEEDS_PER_DNA feeds become one whole DNA point. */
 export function grantFeedDna(world: WorldState, speciesId: SpeciesId): void {
-  if (!isRunning(world) || !isSpecies(speciesId)) return
-  const progress = ensureGameplay(world).gameplay.feedProgress
-  progress[speciesId] += 1
-  if (progress[speciesId] < FEEDS_PER_DNA) return
-  progress[speciesId] -= FEEDS_PER_DNA
-  world.species[speciesId].dna += 1
+  if (!isRunning(world) || !isSpecies(world, speciesId)) return
+  const progress = world.gameplay.feedProgress
+  progress[speciesId]! += 1
+  if (progress[speciesId]! < FEEDS_PER_DNA) return
+  progress[speciesId]! -= FEEDS_PER_DNA
+  world.species[speciesId]!.dna += 1
 }
 
-/** Call once per engine update, after advanceWorld: counts each feed event in world.events once. */
-export function awardFeedDna(world: WorldState): void {
-  for (const event of world.events)
+/** Counts each feed event once, starting at the tick's first event. */
+export function awardFeedDna(world: WorldState, from = 0): void {
+  for (let i = from; i < world.events.length; i++) {
+    const event = world.events[i]!
     if (event.type === "feed") grantFeedDna(world, event.speciesId)
+  }
 }
 
-/** Call once per engine update, after advanceWorld: expires offers, then lets rivals act. */
+/** Call once per tick, after the world has stepped: expires offers, then lets rivals act. */
 export function tickGameplay(world: WorldState): void {
   if (!isRunning(world)) return
-  const { gameplay } = ensureGameplay(world)
+  const { offers } = world.gameplay
   const t = now(world)
-  for (const id of SPECIES_IDS) {
-    const offer = gameplay.offers[id]
-    if (offer && offer.expiresAt <= t) gameplay.offers[id] = null
-  }
+  for (const id in offers)
+    if (offers[id] && offers[id].expiresAt <= t) offers[id] = null
   runRivals(world)
 }
 

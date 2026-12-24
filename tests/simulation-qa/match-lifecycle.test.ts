@@ -29,7 +29,7 @@ describe("match lifecycle (headless)", () => {
       "rival-a": STARTING_POPULATION,
       "rival-b": STARTING_POPULATION,
     })
-    expect(world().species.player.genome).toEqual(ARCHETYPES.predator)
+    expect(world().species.player!.genome).toEqual(ARCHETYPES.predator)
     expect(checkInvariants(world())).toEqual([])
   })
 
@@ -103,6 +103,6 @@ describe("match lifecycle (headless)", () => {
     const world = readWorld(engine.getState())
     expect(world.match).toEqual({ phase: "setup", elapsedSeconds: 0 })
     expect(world).toEqual(createMockWorld(21))
-    expect(world.species.player.genome).toEqual(BASE_GENOME)
+    expect(world.species.player!.genome).toEqual(BASE_GENOME)
   })
 })

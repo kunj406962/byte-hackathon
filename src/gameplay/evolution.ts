@@ -1,8 +1,7 @@
 // Directed evolution for newborns. Imports only core constants so core's divide() can call it
 // without an import cycle.
-import { GENES, GENOME_BUDGET, TUNING } from "../core/constants"
+import { GENE_MAX, GENES, GENOME_BUDGET } from "../core/constants"
 import type { Genome, SpeciesId, WorldState } from "../core/types"
-import type { GameplayWorld } from "./state"
 import { DIRECTED_EVOLUTION } from "./tuning"
 
 /**
@@ -12,7 +11,7 @@ import { DIRECTED_EVOLUTION } from "./tuning"
 export function rebalance(raw: Genome, shift: Genome): Genome {
   const out = { ...raw }
   for (const gene of GENES)
-    out[gene] = Math.max(0, Math.min(TUNING.geneMax, Math.round(raw[gene])))
+    out[gene] = Math.max(0, Math.min(GENE_MAX, Math.round(raw[gene])))
   let diff = GENOME_BUDGET - GENES.reduce((sum, gene) => sum + out[gene], 0)
   // Stable sort keeps GENES order on ties, so the result is deterministic.
   const raised = [...GENES].sort((a, b) => shift[b] - shift[a])
@@ -20,7 +19,7 @@ export function rebalance(raw: Genome, shift: Genome): Genome {
     if (diff === 0) break
     const step =
       diff > 0
-        ? Math.min(diff, TUNING.geneMax - out[gene])
+        ? Math.min(diff, GENE_MAX - out[gene])
         : Math.max(diff, -out[gene])
     out[gene] += step
     diff -= step
@@ -55,11 +54,9 @@ export function stepToward(from: Genome, target: Genome, points: number) {
 
 /** The genome a species' directed evolution is steering toward, or null when none is chosen. */
 export function evolutionTarget(world: WorldState, speciesId: SpeciesId) {
-  const shift = (world as Partial<GameplayWorld>).gameplay?.offspringModifier[
-    speciesId
-  ]
+  const shift = world.gameplay.offspringModifier[speciesId]
   if (!shift || GENES.every((gene) => shift[gene] === 0)) return null
-  const base = world.species[speciesId].genome
+  const base = world.species[speciesId]!.genome
   const raw = { ...base }
   for (const gene of GENES) raw[gene] = base[gene] + shift[gene]
   return rebalance(raw, shift)

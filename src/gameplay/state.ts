@@ -1,4 +1,4 @@
-import { SPECIES_IDS } from "../core/constants"
+import { GENES, SPECIES_IDS } from "../core/constants"
 import type { Genome, SpeciesId, WorldState } from "../core/types"
 
 export interface MutationChoice {
@@ -14,9 +14,8 @@ export interface MutationOffer {
 }
 
 /**
- * Everything gameplay owns. Lives at `world.gameplay` and is attached lazily, so a fresh world from
- * START/RESET always starts with fresh gameplay state. DNA itself lives in `world.species[id].dna`;
- * timed biology (bloodlust, toxic bloom, pheromones) lives in core's `world.effects` / `pheromones`.
+ * Everything gameplay owns, at `world.gameplay`. DNA itself lives in `world.species[id].dna`; timed
+ * biology (bloodlust, toxic bloom, pheromones) lives in core's `world.effects` / `pheromones`.
  */
 export interface GameplayState {
   /** species -> cooldown key -> match-clock second at which it is ready again */
@@ -31,41 +30,25 @@ export interface GameplayState {
   counter: number
 }
 
-export type GameplayWorld = WorldState & { gameplay: GameplayState }
+const noShift = () =>
+  Object.fromEntries(GENES.map((gene) => [gene, 0])) as unknown as Genome
 
-function perSpecies<T>(make: () => T): Record<SpeciesId, T> {
-  return Object.fromEntries(SPECIES_IDS.map((id) => [id, make()])) as Record<
-    SpeciesId,
-    T
-  >
-}
-
-export function createGameplayState(): GameplayState {
+export function createGameplayState(
+  ids: readonly SpeciesId[] = SPECIES_IDS,
+): GameplayState {
+  const perSpecies = <T>(make: (slot: number) => T) =>
+    Object.fromEntries(ids.map((id, slot) => [id, make(slot)])) as Record<
+      SpeciesId,
+      T
+    >
   return {
     cooldowns: perSpecies(() => ({})),
     offers: perSpecies(() => null),
-    offspringModifier: perSpecies(() => ({
-      aggression: 0,
-      mobility: 0,
-      metabolism: 0,
-      reproduction: 0,
-    })),
-    rivalNextActAt: perSpecies(() => 2),
+    offspringModifier: perSpecies(noShift),
+    rivalNextActAt: perSpecies((slot) => 2 + slot * 0.2),
     feedProgress: perSpecies(() => 0),
     counter: 0,
   }
 }
 
-/** Attaches gameplay state on first use. Call only on a writable world (inside changeWorld). */
-export function ensureGameplay(world: WorldState): GameplayWorld {
-  const target = world as Partial<GameplayWorld> & WorldState
-  target.gameplay ??= createGameplayState()
-  return target as GameplayWorld
-}
-
-const EMPTY = Object.freeze(createGameplayState())
-
-/** Read-only access for views and checks; never mutates (safe on frozen snapshots). */
-export function gameplayOf(world: WorldState): Readonly<GameplayState> {
-  return (world as Partial<GameplayWorld>).gameplay ?? EMPTY
-}
+export const gameplayOf = (world: WorldState): GameplayState => world.gameplay

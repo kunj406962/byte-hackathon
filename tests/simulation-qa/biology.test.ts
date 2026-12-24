@@ -1,14 +1,19 @@
-// Behavioural checks for the living simulation. They target the fixed-step contract
-// (WorldState.events) and run automatically once core commits it; until then they report as skipped.
+// Behavioural checks for the living simulation, driven through the real engine.
 import { describe, expect, it } from "vitest"
 
 import {
+  GENE_MAX,
   GENES,
-  GENOME_BUDGET,
   POPULATION_LIMIT,
   SPECIES_IDS,
 } from "@/core/constants"
-import type { Organism, Point, WorldSnapshot } from "@/core/types"
+import { strain } from "@/core/genetics"
+import type {
+  Organism,
+  Point,
+  SimulationEvent,
+  WorldSnapshot,
+} from "@/core/types"
 import { dispatchPlayerAction } from "@/gameplay/controls"
 
 import {
@@ -16,38 +21,35 @@ import {
   createMatch,
   type MatchSetup,
   runMatch,
-  SIMULATION_STEP_AVAILABLE,
 } from "../../scripts/simulation/harness"
 
-interface CoreEvent {
-  type: "feed" | "birth" | "death"
-  organismId: string
-  speciesId: string
-  parentId?: string
-  cause?: string
-  killerId?: string | null
-  killerSpeciesId?: string | null
-}
+type EventOf<T extends SimulationEvent["type"]> = Extract<
+  SimulationEvent,
+  { type: T }
+>
+const only = <T extends SimulationEvent["type"]>(
+  events: readonly SimulationEvent[],
+  type: T,
+) => events.filter((e): e is EventOf<T> => e.type === type)
 
-/** Steps a match and hands each update's before/after snapshots and event log to `visit`. */
+/** Steps a match and hands each update's before/after worlds and event log to `visit`. */
 function trace(
   setup: MatchSetup,
   seconds: number,
   visit: (
     before: WorldSnapshot,
     after: WorldSnapshot,
-    events: CoreEvent[],
+    events: readonly SimulationEvent[],
   ) => void = () => {},
   step = 0.1,
 ) {
   const match = createMatch(setup)
-  let before = match.world()
+  // `world()` is a live view, so "before" has to be a copy.
+  let before = structuredClone(match.world()) as WorldSnapshot
   for (let t = 0; t < seconds && before.match.phase === "running"; t += step) {
     match.engine.update(step)
-    const after = match.world()
-    visit(before, after, [
-      ...((after as unknown as { events: CoreEvent[] }).events ?? []),
-    ])
+    const after = structuredClone(match.world()) as WorldSnapshot
+    visit(before, after, after.events)
     before = after
   }
   return { ...match, final: before }
@@ -62,13 +64,13 @@ const meanDistance = (organisms: readonly Organism[], point: Point) =>
     0,
   ) / organisms.length
 
-describe.runIf(SIMULATION_STEP_AVAILABLE)("organism lifecycle", () => {
+describe("organism lifecycle", () => {
   it("organisms move and spend energy over time", () => {
     const { world, engine } = createMatch({
       seed: 4,
       prepare: (w) => void (w.nutrients = []),
     })
-    const start = byId(world())
+    const start = byId(structuredClone(world()) as WorldSnapshot)
     for (let i = 0; i < 20; i++) engine.update(0.1)
     const moved = world().organisms.filter((o) => {
       const from = start.get(o.id)!.position
@@ -87,10 +89,8 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("organism lifecycle", () => {
       { seed: 8, genome: ARCHETYPES.survivor },
       20,
       (before, after, events) => {
-        for (const event of events.filter((e) => e.type === "feed")) {
+        for (const { nutrientId } of only(events, "feed")) {
           feeds++
-          const nutrientId = (event as CoreEvent & { nutrientId: string })
-            .nutrientId
           const eaten = before.nutrients.find((n) => n.id === nutrientId)
           expect(eaten).toBeDefined()
           const left = after.nutrients.find((n) => n.id === nutrientId)
@@ -102,7 +102,7 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("organism lifecycle", () => {
   })
 
   it("starving organisms die with cause 'starvation' and are removed", () => {
-    const deaths: CoreEvent[] = []
+    const deaths: EventOf<"death">[] = []
     const { final } = trace(
       {
         seed: 2,
@@ -113,7 +113,7 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("organism lifecycle", () => {
       },
       30,
       (_, after, events) => {
-        for (const event of events.filter((e) => e.type === "death")) {
+        for (const event of only(events, "death")) {
           deaths.push(event)
           expect(after.organisms.some((o) => o.id === event.organismId)).toBe(
             false,
@@ -137,8 +137,7 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("organism lifecycle", () => {
         },
       },
       3,
-      (_, __, events) =>
-        void (births += events.filter((e) => e.type === "birth").length),
+      (_, __, events) => void (births += only(events, "birth").length),
     )
     expect(births).toBe(0)
   })
@@ -151,9 +150,9 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("organism lifecycle", () => {
       (before, after, events) => {
         const parents = byId(before)
         const children = byId(after)
-        for (const event of events.filter((e) => e.type === "birth")) {
+        for (const event of only(events, "birth")) {
           births++
-          const parent = parents.get(event.parentId!)
+          const parent = parents.get(event.parentId)
           const child = children.get(event.organismId)
           if (!parent || !child) continue // parent may be born or child may die in the same update
           expect(child.speciesId).toBe(parent.speciesId)
@@ -170,19 +169,24 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("organism lifecycle", () => {
   it("population stays within the global cap under maximum reproduction", () => {
     const report = runMatch({
       seed: 13,
-      genome: { aggression: 0, mobility: 20, metabolism: 20, reproduction: 60 },
+      genome: strain({
+        aggression: 0,
+        mobility: 20,
+        metabolism: 20,
+        reproduction: 60,
+      }),
       rivals: {
         "rival-a": ARCHETYPES.colonizer,
         "rival-b": ARCHETYPES.colonizer,
       },
     })
     expect(report.violations).toEqual([])
-    const peakTotal = SPECIES_IDS.reduce((sum, id) => sum + report.peak[id], 0)
+    const peakTotal = SPECIES_IDS.reduce((sum, id) => sum + report.peak[id]!, 0)
     expect(peakTotal).toBeLessThanOrEqual(POPULATION_LIMIT)
   })
 })
 
-describe.runIf(SIMULATION_STEP_AVAILABLE)("combat", () => {
+describe("combat", () => {
   it("each organism dies at most once, kills target hostile species and dead IDs never return", () => {
     const dead = new Set<string>()
     let combatDeaths = 0
@@ -197,7 +201,7 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("combat", () => {
         const living = byId(before)
         for (const organism of after.organisms)
           expect(dead.has(organism.id)).toBe(false)
-        for (const event of events.filter((e) => e.type === "death")) {
+        for (const event of only(events, "death")) {
           expect(dead.has(event.organismId)).toBe(false)
           dead.add(event.organismId)
           if (event.cause !== "combat") continue
@@ -212,13 +216,13 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("combat", () => {
   })
 })
 
-describe.runIf(SIMULATION_STEP_AVAILABLE)("genetics across generations", () => {
+describe("genetics across generations", () => {
   it("mutations keep genomes valid, bounded and actually drift", () => {
     const report = runMatch({ seed: 23, genome: ARCHETYPES.colonizer })
     expect(report.violations).toEqual([])
     expect(Math.max(...Object.values(report.maxGeneration))).toBeGreaterThan(0)
     const drifted = SPECIES_IDS.some((id) => {
-      const { start, end } = report.meanGenome[id]
+      const { start, end } = report.meanGenome[id]!
       return (
         end !== null &&
         GENES.some((gene) => Math.abs(end[gene] - start[gene]) > 0.5)
@@ -226,10 +230,10 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("genetics across generations", () => {
     })
     expect(drifted).toBe(true)
     for (const id of SPECIES_IDS) {
-      const end = report.meanGenome[id].end
+      const end = report.meanGenome[id]!.end
       if (end)
         for (const gene of GENES)
-          expect(end[gene]).toBeLessThanOrEqual(GENOME_BUDGET)
+          expect(end[gene]).toBeLessThanOrEqual(GENE_MAX)
     }
   })
 
@@ -241,7 +245,7 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("genetics across generations", () => {
   })
 })
 
-describe.runIf(SIMULATION_STEP_AVAILABLE)("pheromones", () => {
+describe("pheromones", () => {
   let target = { x: 0, y: 0 }
   const distanceAfter = (mode?: "attract" | "repel") => {
     const { engine, world } = createMatch({
@@ -274,12 +278,3 @@ describe.runIf(SIMULATION_STEP_AVAILABLE)("pheromones", () => {
     expect(distanceAfter("repel")).toBeGreaterThan(distanceAfter("attract"))
   })
 })
-
-describe.runIf(!SIMULATION_STEP_AVAILABLE)(
-  "blocked: simulation step not committed",
-  () => {
-    it.todo(
-      "lifecycle, combat, genetics and pheromone suites wait for WorldState.events in src/core",
-    )
-  },
-)

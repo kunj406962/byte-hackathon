@@ -1,18 +1,45 @@
 # SWARM architecture
 
-The official Inglorious `Engine` advances one loop and creates its own Store. The `swarm` entity owns the authoritative world, including organisms, species DNA and the match. The engine's built-in `game` entity configures the arena. `src/main.ts` composes the Forge Canvas renderer, the simulation and the HUD system.
+One deterministic simulation runs in three places: the browser (single-player), the match server (online) and the replay viewer. Everything else is a view of it or a way to send it commands.
 
-## Interfaces
+```
+src/core       simulation, genetics, biomes, match rules        no DOM, no clock, no Math.random
+src/gameplay   abilities, DNA, mutations, rival AI, input
+src/net        wire protocol, frame codec, browser client, remote world
+server         rooms, matchmaking, ratings, HTTP and WebSocket entry point
+src/app        contracts, local and replay sessions, settings
+src/progress   profile, unlocks, history and saved replays (this browser only)
+src/rendering  Canvas battlefield, camera, minimap, portraits
+src/ui         screens and HUD (lit-html)
+```
 
-- **Simulation** — Use `createSimulation(seed?)` in tests or gameplay development. Call `engine.update(seconds)` to step it manually, and `readWorld(engine.getState())` to inspect it. Use the browser entry point to run the real animation loop. The world advances in fixed 1/30 s ticks, at most 0.5 s per update, so step tests in small increments. It lives in a `WorldBox` class instance the store does not draft; write to it only through `changeWorld(entity, fn)` inside a Swarm handler. See [Simulation](SIMULATION.md).
-- **Commands** — `dispatchPlayerAction(engine, action)` queues the typed `PlayerAction` envelope as `#swarm:playerAction`. The handler validates and applies start/reset on the engine update. Only the simulation owner mutates organism state. Keep gameplay economy and cooldown writes in Store handlers with one owner per field.
-- **Tactics** — `PLACE_PHEROMONE` carries species, position and mode. `ACTIVATE_ABILITY` carries species, ability and optional position. `SELECT_MUTATION` carries species and mutation ID. `PLACE_PHEROMONE` already places a free, validated pheromone while running; gameplay adds DNA cost and cooldowns. `ACTIVATE_ABILITY` and `SELECT_MUTATION` stay reserved for gameplay, which applies them through `changeWorld` with `addEffect` and `triggerMitosis` from `src/core/simulation.ts`. The Swarm update broadcasts `organismFeed`, `organismBirth` and `organismDeath` (`SimulationEvents`) once per event.
-- **Rendering** — `createMockWorld(seed?)` returns fresh deterministic data for offline development. Pass it to `renderBattlefield(world, ctx)` with the context origin at the arena's bottom left, or to `createHud(root, dispatch)`'s returned function. The live integration reads a deeply read-only `WorldSnapshot` from Forge. Draw from it and dispatch actions for input.
+## Simulation
 
-## Conventions
+- A match is `MatchConfig` (seed, biome, duration, 2 to 8 colonies) plus commands by tick. `createMatchWorld`, `beginMatch` and `advanceMatch` in `src/core` are shared by all three hosts, so the same config and commands always end in the same state. The world advances in fixed 1/30 s ticks; results do not depend on frame rate.
+- The Forge `Engine` owns a `swarm` entity whose `WorldBox` holds the world. The world is changed in place and re-boxed, because copying it each frame cost more than simulating it. `readWorld` returns a live view: copy what you need to keep.
+- Commands enter as `#swarm:playerAction`. `applyGameplayAction` validates them and reports `commandApplied` (with its tick) or `commandRejected` (with a reason). AI colonies use the same function under the same costs and cooldowns.
+- The arena is a round dish centred on `(radius, radius)`; its radius grows with the number of colonies. `x` points right and `y` up. The map is generated in one sector and rotated once per colony, so every start is equal.
+- Genomes are never changed after birth. `phenotype` caches traits by genome object.
 
-- Arena is 800 × 600 logical pixels. Domain `Point` has `x` increasing right, `y` increasing up, and origin at bottom left. The renderer's pointer vectors use `[x, 0, y]` for this plane. `toArenaPoint` rejects positions outside the arena. Canvas CSS stays proportional. Coordinate with rendering before introducing a camera or right-click mapping.
-- Time values are seconds. `expiresAt` is a match-clock deadline. IDs are strings and unique within a match. Stable species IDs are `player`, `rival-a` and `rival-b`. Organism generation starts at zero.
-- Starting genomes have four integer genes in `[0, 100]` summing to 100. Keep inherited genes bounded. Preserve 25 starting organisms per colony and a global reproduction cap of 300.
-- `setup → running → finished`. Start supplies a genome and optional unsigned 32-bit seed. Timeout or elimination freezes the result. Reset from any phase recreates setup with the same seed and a default genome.
-- Keep a bounded entity batch and profile neighbor searches before introducing spatial hashing. Use the official pooled particles behavior and renderer when a gameplay event needs visible effects.
+See [Simulation](SIMULATION.md) and [Balance](SIMULATION_BALANCE.md).
+
+## Sessions
+
+Screens depend on `Session` in `src/app/contracts.ts`, not on where a match runs. `createLocalSession` wraps a headless Forge engine, `createReplaySession` re-runs a recording, and `createNetClient` exposes the online match through `RemoteWorld`. Each has `world()`, `send(action)` and `viewerId` (null when watching). `main.ts` is the only place that connects them.
+
+## Multiplayer
+
+- **The server decides.** Each `Room` owns one headless Forge engine. Clients send intents; the server adds the colony from the seat, so a message cannot name another player's colony. DNA, cooldowns, genomes, damage and results are never read from a client.
+- **Trust boundary.** `parseClientMessage` rebuilds every message from known fields and rejects the rest. Sockets have an origin allow-list, a size limit, token buckets and a per-address limit.
+- **Frames.** Ten binary frames a second. A surviving cell normally costs 4 bytes; genome and ancestry are sent once at birth; food is sent when it appears or disappears, and its drift is computed on both sides; other sections are JSON and sent only when they change. WebSocket compression uses bounded concurrency with no context takeover. A client that falls behind skips frames, then gets a full one.
+- **Hidden information.** Rivals' DNA, loadouts and cooldowns are never sent during a match.
+- **Playback.** `RemoteWorld` shows the match at least about 170 ms late and interpolates, increasing the buffer up to 400 ms as measured arrival jitter grows. A player's own marker and ability cost show at once and are corrected if refused.
+- **Reconnecting.** Identity is a signed guest token. A dropped player keeps their seat; after 15 s the AI covers for them, and hands back when they return. Leaving a ranked duel, or 60 s away from one, forfeits it.
+- **Matchmaking.** Duels are ranked (Elo) and pair similar ratings, widening with waiting time. Free-for-all and teams offer labelled AI opponents after 15 s. Queue counts are the real number of people waiting.
+- **Versions.** `PROTOCOL_VERSION` covers messages, frames and rules. Raise it when any of them change: old tabs are asked to reload, and old replays are marked as recorded by another version.
+
+Forge's own `multiplayerMiddleware` relays events between clients that each apply them, so it cannot be server-authoritative and is not used.
+
+## Saved data
+
+Profile, unlocks and replays live in the browser and are cosmetic or convenience only. Ratings and results live on the server: in Postgres when `DATABASE_URL` is set (`supabase/migrations`), otherwise in memory until it restarts. See [Operations](OPERATIONS.md).

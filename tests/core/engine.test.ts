@@ -2,11 +2,13 @@ import { Engine } from "@inglorious/engine/core/engine.js"
 import { describe, expect, it } from "vitest"
 
 import {
-  ARENA,
   BASE_GENOME,
+  GENE_MAX,
+  GENES,
   MATCH_SECONDS,
   POPULATION_LIMIT,
   STARTING_POPULATION,
+  TUNING,
 } from "@/core/constants"
 import {
   createSimulation,
@@ -15,9 +17,18 @@ import {
   readWorld,
 } from "@/core/engine"
 import { PLAYER_ACTION_EVENT } from "@/core/events"
-import { countPopulation, createMockWorld, findLeaders } from "@/core/world"
+import { SPECIES_PRESETS } from "@/core/genetics"
+import type { Genome } from "@/core/types"
+import {
+  countPopulation,
+  createMockWorld,
+  findLeaders,
+  isInDish,
+} from "@/core/world"
 import { dispatchPlayerAction } from "@/gameplay/controls"
-import * as gameplayTuning from "@/gameplay/tuning"
+import { FEEDS_PER_DNA } from "@/gameplay/tuning"
+
+import { lineup } from "../../scripts/simulation/experiments"
 
 describe("SWARM simulation", () => {
   it("creates a repeatable arena with unique IDs, three colonies and bounded spawns", () => {
@@ -33,25 +44,30 @@ describe("SWARM simulation", () => {
     expect(first.organisms.length).toBeLessThanOrEqual(POPULATION_LIMIT)
     const objects = [...first.organisms, ...first.nutrients]
     expect(new Set(objects.map(({ id }) => id)).size).toBe(objects.length)
-    for (const {
-      position: { x, y },
-    } of objects) {
-      expect(x).toBeGreaterThanOrEqual(0)
-      expect(x).toBeLessThanOrEqual(ARENA.width)
-      expect(y).toBeGreaterThanOrEqual(0)
-      expect(y).toBeLessThanOrEqual(ARENA.height)
-    }
+    for (const { position } of objects)
+      expect(isInDish(first, position)).toBe(true)
   })
 
-  it("validates genome bounds, integer values and the 100-point budget", () => {
+  it("validates genome bounds, integer values and the 200-point budget", () => {
+    const only = (genes: Partial<Genome>) => ({
+      ...(Object.fromEntries(GENES.map((g) => [g, 0])) as unknown as Genome),
+      ...genes,
+    })
+    expect(isGenome(BASE_GENOME)).toBe(true)
+    for (const preset of Object.values(SPECIES_PRESETS))
+      expect(isGenome(preset)).toBe(true)
     expect(
-      isGenome({
-        aggression: 100,
-        mobility: 0,
-        metabolism: 0,
-        reproduction: 0,
-      }),
+      isGenome(
+        only({ aggression: GENE_MAX, mobility: GENE_MAX, metabolism: 40 }),
+      ),
     ).toBe(true)
+    // Within budget, but one gene is above the cap.
+    expect(
+      isGenome(
+        only({ aggression: GENE_MAX + 1, mobility: 79, metabolism: 40 }),
+      ),
+    ).toBe(false)
+    expect(isGenome({ aggression: 25, mobility: 25 })).toBe(false)
     expect(isGenome({ ...BASE_GENOME, mobility: 30 })).toBe(false)
     expect(isGenome({ ...BASE_GENOME, mobility: -1, aggression: 51 })).toBe(
       false,
@@ -66,7 +82,8 @@ describe("SWARM simulation", () => {
   it("applies queued start/reset actions and resolves the match through Forge", () => {
     const engine = createSimulation()
     const state = () => readWorld(engine.getState())
-    const beforeStart = state()
+    // Snapshots are live views, so what must be compared later is copied.
+    const beforeStart = structuredClone(state())
     const genome = { ...BASE_GENOME, mobility: 30, aggression: 20 }
     dispatchPlayerAction(engine, { type: "START_MATCH", genome, seed: 42 })
     genome.mobility = 1
@@ -74,7 +91,7 @@ describe("SWARM simulation", () => {
 
     engine.update(0.5)
     expect(state().match).toEqual({ phase: "running", elapsedSeconds: 0.5 })
-    expect(state().species.player.genome.mobility).toBe(30)
+    expect(state().species.player!.genome.mobility).toBe(30)
     expect(
       state().organisms.find(({ speciesId }) => speciesId === "player")?.genome
         .mobility,
@@ -86,14 +103,14 @@ describe("SWARM simulation", () => {
     expect(match.phase).toBe("finished")
     if (match.phase !== "finished") return
     expect(match.result.winnerIds).toEqual(
-      findLeaders(countPopulation(state())),
+      findLeaders(state(), countPopulation(state())),
     )
     expect(match.result.reason === "time").toBe(
       match.elapsedSeconds === MATCH_SECONDS,
     )
-    const frozen = state()
+    const frozen = structuredClone(state())
     run(engine, 2)
-    expect(state()).toBe(frozen)
+    expect(state()).toEqual(frozen)
 
     dispatchPlayerAction(engine, { type: "RESET_MATCH" })
     engine.update(0.5)
@@ -134,9 +151,10 @@ describe("SWARM simulation", () => {
     )
     const engine = new Engine(config)
     engine.update(0.5)
+    // Rules run every tick, so the match ends on the first one and not at the end of the frame.
     expect(readWorld(engine.getState()).match).toMatchObject({
       phase: "finished",
-      elapsedSeconds: 0.5,
+      elapsedSeconds: TUNING.tick,
       result: { reason: "elimination", winnerIds: ["rival-a"] },
     })
   })
@@ -147,7 +165,7 @@ describe("SWARM simulation", () => {
     const place = {
       type: "PLACE_PHEROMONE",
       speciesId: "player",
-      position: { x: 100, y: 100 },
+      position: { x: 200, y: 200 },
       mode: "attract",
     } as const
     dispatchPlayerAction(engine, place)
@@ -159,9 +177,60 @@ describe("SWARM simulation", () => {
     dispatchPlayerAction(engine, place)
     engine.notify(PLAYER_ACTION_EVENT, { ...place, mode: "glue" })
     engine.notify(PLAYER_ACTION_EVENT, { ...place, position: { x: NaN, y: 1 } })
+    // The corner of the bounding square is outside the round dish.
+    engine.notify(PLAYER_ACTION_EVENT, { ...place, position: { x: 5, y: 5 } })
     engine.update(0.1)
     expect(pheromones()).toEqual([
       expect.objectContaining({ speciesId: "player", mode: "attract" }),
+    ])
+  })
+
+  it("starts any valid match config and ignores an invalid one", () => {
+    const engine = createSimulation()
+    const match = lineup(9, "coral", [
+      { name: "One", genome: BASE_GENOME },
+      { name: "Two", genome: SPECIES_PRESETS.scout },
+    ])
+    dispatchPlayerAction(engine, {
+      type: "START_MATCH",
+      config: { ...match, colonies: match.colonies.slice(0, 1) },
+    })
+    engine.update(0.1)
+    expect(readWorld(engine.getState()).match.phase).toBe("setup")
+    dispatchPlayerAction(engine, { type: "START_MATCH", config: match })
+    engine.update(0.1)
+    const world = readWorld(engine.getState())
+    expect(world.match.phase).toBe("running")
+    expect(world.config).toEqual(match)
+    expect(Object.keys(countPopulation(world))).toEqual(["c0", "c1"])
+  })
+
+  it("tells listeners which commands were accepted, when, and why others were not", () => {
+    const heard: unknown[] = []
+    const engine = new Engine(createSimulationConfig(3), {
+      types: {
+        Listener: {
+          commandApplied: (_: unknown, payload: unknown) =>
+            void heard.push(payload),
+          commandRejected: (_: unknown, payload: unknown) =>
+            void heard.push(payload),
+        },
+      },
+      entities: { listener: { type: "Listener" } },
+    })
+    dispatchPlayerAction(engine, { type: "START_MATCH", genome: BASE_GENOME })
+    run(engine, 1)
+    const hunt = {
+      type: "SET_STANCE",
+      speciesId: "player",
+      stance: "hunt",
+    } as const
+    dispatchPlayerAction(engine, hunt)
+    dispatchPlayerAction(engine, { ...hunt, stance: "defend" })
+    run(engine, 0.5)
+    expect(heard).toEqual([
+      { tick: 30, action: hunt },
+      { action: { ...hunt, stance: "defend" }, reason: "on-cooldown" },
     ])
   })
 
@@ -195,7 +264,7 @@ describe("gameplay wiring", () => {
     const config = createSimulationConfig(seed)
     const { world } = config.entities.swarm.sim
     world.match = { phase: "running", elapsedSeconds: 0 }
-    world.species.player.dna = dna
+    world.species.player!.dna = dna
     return new Engine(config)
   }
   const state = (engine: Engine) => readWorld(engine.getState())
@@ -223,11 +292,11 @@ describe("gameplay wiring", () => {
     } as const
     dispatchPlayerAction(engine, bloodlust)
     engine.update(0.1)
-    const spent = state(engine).species.player.dna
+    const spent = state(engine).species.player!.dna
     expect(spent).toBeLessThan(10)
     dispatchPlayerAction(engine, bloodlust)
     engine.update(0.1)
-    expect(state(engine).species.player.dna).toBeGreaterThanOrEqual(spent)
+    expect(state(engine).species.player!.dna).toBeGreaterThanOrEqual(spent)
   })
 
   it("awards DNA exactly once per feed event", () => {
@@ -240,12 +309,10 @@ describe("gameplay wiring", () => {
       ).length
     }
     expect(fed).toBeGreaterThan(0)
-    expect(state(engine).counters.player.feeds).toBe(fed)
-    // The player issues no actions, so every feed is still in the bank (gameplay sets the rate).
-    const feedsPerDna =
-      (gameplayTuning as Record<string, unknown>).FEEDS_PER_DNA ?? 1
-    expect(state(engine).species.player.dna).toBe(
-      Math.floor(fed / (feedsPerDna as number)),
+    expect(state(engine).counters.player!.feeds).toBe(fed)
+    // The player issues no actions, so every feed is still in the bank.
+    expect(state(engine).species.player!.dna).toBe(
+      Math.floor(fed / FEEDS_PER_DNA),
     )
   })
 

@@ -1,4 +1,4 @@
-import type { AbilityId, SpeciesId, WorldState } from "../core/types"
+import type { AbilityId, SpeciesId, Stance, WorldState } from "../core/types"
 import {
   abilityBlockedReason,
   cooldownRemaining,
@@ -24,14 +24,9 @@ export interface GameplayView {
   abilities: AbilityView[]
   offer: { choices: MutationChoice[]; secondsLeft: number } | null
   bloodlustSecondsLeft: number
+  stance: Stance
+  stanceCooldown: number
 }
-
-const ORDER: AbilityId[] = [
-  "bloodlust",
-  "directed-evolution",
-  "mitosis",
-  "toxic-bloom",
-]
 
 /** Read-only HUD model for one species (Santiago consumes this). */
 export function getGameplayView(
@@ -43,8 +38,8 @@ export function getGameplayView(
     (e) => e.speciesId === speciesId && e.kind === "bloodlust",
   )
   return {
-    dna: world.species[speciesId].dna,
-    abilities: ORDER.map((id) => {
+    dna: world.species[speciesId]!.dna,
+    abilities: world.species[speciesId]!.loadout.map((id) => {
       const spec = ABILITIES[id]
       const reason = abilityBlockedReason(world, speciesId, id)
       return {
@@ -65,5 +60,7 @@ export function getGameplayView(
     bloodlustSecondsLeft: effect
       ? Math.max(0, effect.expiresAt - world.time)
       : 0,
+    stance: world.species[speciesId]!.stance,
+    stanceCooldown: cooldownRemaining(world, speciesId, "stance"),
   }
 }

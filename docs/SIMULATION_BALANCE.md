@@ -12,6 +12,8 @@ SWARM_TUNING='{"health":{"reproduction":-10}}' SWARM_BALANCE=1 SWARM_SEEDS=24 \
   pnpm vitest run tests/benchmarks/balance.test.ts -t "round robin"
 ```
 
+Add `--reporter=verbose --silent=false` if your terminal hides the tables.
+
 `SWARM_TUNING` patches the runtime `TUNING` object for that test process only. It never edits `src/core`.
 
 ## Archetypes

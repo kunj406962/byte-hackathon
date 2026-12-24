@@ -1,654 +1,739 @@
+// The in-match display as pure templates. It hugs the edges so the dish stays clear; match.ts owns
+// the state and every action.
 import { html } from "@inglorious/web"
-import { nothing, render } from "lit-html"
+import { nothing } from "lit-html"
 
-import {
-  BASE_GENOME,
-  GENES,
-  GENOME_BUDGET,
-  MATCH_SECONDS,
-  SPECIES_IDS,
-} from "@/core/constants"
-import { isGenome } from "@/core/engine"
-import type { PlayerAction } from "@/core/events"
-import { phenotype, SPECIES_PRESETS } from "@/core/genetics"
+import type { Session } from "@/app/contracts"
+import type { SandboxTool } from "@/core/events"
+import { ADAPTATIONS, phenotype } from "@/core/genetics"
 import type {
   AbilityId,
-  Gene,
+  AdaptationId,
   Genome,
+  Point,
+  Population,
   SpeciesId,
+  Stance,
   WorldSnapshot,
-  WorldState,
 } from "@/core/types"
-import { countPopulation } from "@/core/world"
-import { evolutionTarget, getGameplayView } from "@/gameplay"
+import { biomeOf } from "@/core/world"
+import type { AbilityView, GameplayView } from "@/gameplay/view"
 
-import type { Sound } from "./sound"
+import type { MatchInfo, Ui } from "./context"
+import { geneRows } from "./evolution"
+import { icon } from "./icons"
+import type { Ancestor, FeedItem, Observer } from "./observer"
+import { lineColor, swatch } from "./parts"
+import {
+  ABILITY_TEXT,
+  BEHAVIOR_TEXT,
+  CAUSE_TEXT,
+  clock,
+  GENE_TEXT,
+  geneShift,
+  keyName,
+  percent,
+  plural,
+  signed,
+  STANCE_IDS,
+  STANCE_TEXT,
+} from "./text"
 
-const SECONDS_PER_MINUTE = 60
-const DNA_POP_MS = 1100
-// Gameplay's read helpers never write; they are typed for the mutable world they also serve.
-const readable = (world: WorldSnapshot) => world as unknown as WorldState
+const SOLO_SPEEDS = [0.5, 1, 2, 4] as const
+const FAST_SPEEDS = [0.25, 0.5, 1, 2, 4, 8] as const
+const ENDING_SECONDS = 30
 
-const GENE_INFO: Record<Gene, { label: string; blurb: string }> = {
-  aggression: {
-    label: "Aggression",
-    blurb: "Harder hits and tougher membranes, but a hungrier body.",
-  },
-  mobility: {
-    label: "Mobility",
-    blurb: "Faster swimming to reach food and flee, at an energy cost.",
-  },
-  metabolism: {
-    label: "Metabolism",
-    blurb: "Larger energy reserves and cheaper upkeep for long matches.",
-  },
-  reproduction: {
-    label: "Reproduction",
-    blurb: "Divides sooner and more often; offspring are born frail.",
-  },
-}
-
-const PRESETS: { id: string; label: string; note: string; genome: Genome }[] = [
-  {
-    id: "balanced",
-    label: "Balanced",
-    note: "Even spread",
-    genome: BASE_GENOME,
-  },
-  {
-    id: "predator",
-    label: "Predator",
-    note: "Hunts rivals",
-    genome: SPECIES_PRESETS.predator,
-  },
-  {
-    id: "colonizer",
-    label: "Colonizer",
-    note: "Outbreeds",
-    genome: SPECIES_PRESETS.colonizer,
-  },
-  {
-    id: "survivor",
-    label: "Survivor",
-    note: "Outlasts",
-    genome: SPECIES_PRESETS.survivor,
-  },
-]
-
-const ABILITY_INFO: Record<
-  AbilityId,
-  { label: string; key: string; blurb: string }
-> = {
-  bloodlust: {
-    label: "Bloodlust",
-    key: "Q",
-    blurb: "Frenzy: more damage and speed",
-  },
-  "directed-evolution": {
-    label: "Evolve",
-    key: "R",
-    blurb: "Pick a mutation for offspring",
-  },
-  mitosis: { label: "Mitosis", key: "E", blurb: "Every well-fed cell divides" },
-  "toxic-bloom": {
-    label: "Toxic Bloom",
-    key: "T",
-    blurb: "Poison cloud that spares you",
-  },
-}
-
-const REASONS: Record<string, string> = {
-  "on-cooldown": "Recharging",
-  "insufficient-dna": "Needs more DNA",
-  "offer-open": "Choose a mutation",
-  "not-running": "Match not running",
-}
-
-export interface HudOptions {
-  /** Pause or resume the engine; omitted in tests. */
-  setPaused?: (paused: boolean) => void
-  /** Puts the arena into Toxic Bloom targeting mode. */
-  armToxicBloom?: () => void
-  sound?: Sound
-}
-
-export function createHud(
-  root: HTMLElement,
-  dispatch: (action: PlayerAction) => void,
-  { setPaused, armToxicBloom, sound }: HudOptions = {},
-) {
-  // Editor text is kept as typed, so invalid input stays visible instead of turning into NaN.
-  let drafts = draftsOf(BASE_GENOME)
-  let paused = false
-  let targeting = false
-  let lastWorld: WorldSnapshot | null = null
-  let lastTick = -1
-  let announced = false
-  // Floating +N / -N beside the DNA counter whenever the authoritative value changes.
-  let lastDna: number | null = null
-  let dnaPops: { id: number; delta: number; at: number }[] = []
-  let popId = 0
-
-  const genome = (): Genome =>
-    Object.fromEntries(
-      GENES.map((gene) => [gene, parseDraft(drafts[gene])]),
-    ) as unknown as Genome
-  const rerender = () => lastWorld && renderHud(lastWorld)
-  const start = (event: SubmitEvent) => {
-    event.preventDefault()
-    const chosen = genome()
-    if (isGenome(chosen)) dispatch({ type: "START_MATCH", genome: chosen })
-  }
-  const reset = () => {
-    if (paused) togglePause()
-    dispatch({ type: "RESET_MATCH" })
-  }
-  const togglePause = () => {
-    if (lastWorld?.match.phase !== "running" && !paused) return
-    paused = !paused
-    setPaused?.(paused)
-    rerender()
-  }
-  const useAbility = (id: AbilityId) => {
-    if (id === "toxic-bloom") armToxicBloom?.()
-    else
-      dispatch({ type: "ACTIVATE_ABILITY", speciesId: "player", abilityId: id })
-    sound?.play("ability")
-  }
-
-  const renderHud = (world: WorldSnapshot) => {
-    lastWorld = world
-    const { match, species } = world
-    const isSetup = match.phase === "setup"
-    if (!isSetup) drafts = draftsOf(BASE_GENOME)
-    if (isSetup) {
-      announced = false
-      lastDna = null
-      dnaPops = []
-    }
-    if (world.tick !== lastTick) {
-      lastTick = world.tick
-      sound?.events(world.events)
-    }
-    const population = countPopulation(world)
-    const total = Math.max(
-      1,
-      population.player + population["rival-a"] + population["rival-b"],
-    )
-
-    render(
-      html`
-        <header class="topbar">
-          <div class="brand" aria-hidden="true">SWARM</div>
-          <span class="timer" role="timer" aria-label="Time remaining"
-            >${clock(match.elapsedSeconds)}</span
-          >
-          <ul class="populations" aria-label="Living organisms">
-            ${SPECIES_IDS.map(
-              (id) =>
-                html`<li data-species=${id}>
-                  <span class="dot" aria-hidden="true"></span
-                  >${species[id].name}
-                  <strong>${population[id]}</strong>
-                </li>`,
-            )}
-          </ul>
-          <div class="share" aria-hidden="true">
-            ${SPECIES_IDS.map(
-              (id) =>
-                html`<span
-                  data-species=${id}
-                  style="flex-grow:${population[id] / total}"
-                ></span>`,
-            )}
-          </div>
-          ${
-            isSetup
-              ? nothing
-              : html`<div class="topbar-actions">
-                  <button type="button" class="ghost" @click=${reset}>
-                    Reset match
-                  </button>
-                  ${
-                    match.phase === "running"
-                      ? html`<button
-                          type="button"
-                          class="ghost"
-                          aria-pressed=${paused}
-                          @click=${togglePause}
-                        >
-                          ${paused ? "Resume" : "Pause"}
-                        </button>`
-                      : nothing
-                  }
-                  ${
-                    sound
-                      ? html`<button
-                          type="button"
-                          class="ghost icon"
-                          aria-pressed=${!sound.muted}
-                          aria-label=${sound.muted ? "Unmute sound" : "Mute sound"}
-                          @click=${() => {
-                            sound.toggle()
-                            rerender()
-                          }}
-                        >
-                          ${sound.muted ? "♪̸" : "♪"}
-                        </button>`
-                      : nothing
-                  }
-                </div>`
-          }
-        </header>
-        ${isSetup ? renderMenu() : nothing}
-        ${match.phase === "running" ? renderPlay(world) : nothing}
-        ${
-          paused && match.phase === "running"
-            ? html`<section
-                class="overlay pause"
-                role="dialog"
-                aria-label="Paused"
-              >
-                <h2>Paused</h2>
-                <p>The swarm waits. Press P or Escape to continue.</p>
-                <button type="button" class="primary" @click=${togglePause}>
-                  Resume
-                </button>
-              </section>`
-            : nothing
-        }
-        ${match.phase === "finished" ? renderResults(world) : nothing}
-      `,
-      root,
-    )
-  }
-
-  const renderMenu = () => {
-    const current = genome()
-    const valid = isGenome(current)
-    const traits = valid ? phenotype(current) : null
-    return html`
-      <section class="menu" aria-label="Main menu">
-        <form class="genome-form" @submit=${start}>
-          <div class="menu-head">
-            <div>
-              <h1>SWARM</h1>
-              <p class="tagline">
-                Engineer a microbe. Outlast two rival colonies for three
-                minutes.
-              </p>
-            </div>
-            <button type="submit" class="primary" ?disabled=${!valid}>
-              Start match
-            </button>
-          </div>
-          <fieldset class="presets">
-            <legend>Strain presets</legend>
-            ${PRESETS.map(
-              (preset) =>
-                html`<button
-                  type="button"
-                  class="preset"
-                  aria-pressed=${sameGenome(current, preset.genome)}
-                  @click=${() => {
-                    drafts = draftsOf(preset.genome)
-                    rerender()
-                  }}
-                >
-                  <strong>${preset.label}</strong><span>${preset.note}</span>
-                </button>`,
-            )}
-          </fieldset>
-          <fieldset class="genes">
-            <legend>Starting genome</legend>
-            ${GENES.map(
-              (gene) => html`
-                <label class="gene" data-gene=${gene}>
-                  <span class="gene-name">${GENE_INFO[gene].label}</span>
-                  <input
-                    name=${gene}
-                    type="number"
-                    min="0"
-                    max=${GENOME_BUDGET}
-                    step="1"
-                    required
-                    .value=${drafts[gene]}
-                    @input=${(event: Event) => {
-                      const input = event.currentTarget as HTMLInputElement
-                      drafts = { ...drafts, [gene]: input.value }
-                      rerender()
-                    }}
-                  />
-                  <span class="gene-bar" aria-hidden="true"
-                    ><span
-                      style="width:${Math.min(100, parseDraft(drafts[gene]) || 0)}%"
-                    ></span
-                  ></span>
-                  <span class="gene-blurb">${GENE_INFO[gene].blurb}</span>
-                </label>
-              `,
-            )}
-          </fieldset>
-          <p class="budget" role="status">${describeBudget(current)}</p>
-          ${
-            traits
-              ? html`<dl class="traits" aria-label="Resulting traits">
-                  <div>
-                    <dt>Speed</dt>
-                    <dd>${Math.round(traits.maxSpeed)}</dd>
-                  </div>
-                  <div>
-                    <dt>Health</dt>
-                    <dd>${Math.round(traits.maxHealth)}</dd>
-                  </div>
-                  <div>
-                    <dt>Damage</dt>
-                    <dd>${traits.damage.toFixed(1)}</dd>
-                  </div>
-                  <div>
-                    <dt>Energy store</dt>
-                    <dd>${Math.round(traits.maxEnergy)}</dd>
-                  </div>
-                  <div>
-                    <dt>Upkeep / s</dt>
-                    <dd>${traits.basalBurn.toFixed(2)}</dd>
-                  </div>
-                  <div>
-                    <dt>Division every</dt>
-                    <dd>${traits.reproCooldown.toFixed(1)} s</dd>
-                  </div>
-                </dl>`
-              : nothing
-          }
-          <details class="howto">
-            <summary>How to play</summary>
-            <ul>
-              <li>
-                <kbd>Left click</kbd> attracts your colony;
-                <kbd>Right click</kbd> repels it.
-              </li>
-              <li>
-                Cells earn <strong>DNA</strong> by feeding. Spend it on
-                abilities: <kbd>Q</kbd> Bloodlust, <kbd>R</kbd> Evolve (then
-                <kbd>1</kbd>–<kbd>3</kbd>), <kbd>E</kbd> Mitosis,
-                <kbd>T</kbd> Toxic Bloom at the cursor.
-              </li>
-              <li>Evolve steers every newborn toward your chosen mutation.</li>
-              <li>
-                Most cells after 3:00 wins, or be the last colony alive.
-                <kbd>P</kbd> pauses.
-              </li>
-            </ul>
-          </details>
-        </form>
-      </section>
-    `
-  }
-
-  const renderPlay = (world: WorldSnapshot) => {
-    const view = getGameplayView(readable(world), "player")
-    const now = performance.now()
-    if (lastDna !== null && view.dna !== lastDna)
-      dnaPops = [
-        ...dnaPops,
-        { id: popId++, delta: view.dna - lastDna, at: now },
-      ]
-    lastDna = view.dna
-    dnaPops = dnaPops.filter((pop) => now - pop.at < DNA_POP_MS)
-    const mine = world.organisms.filter((o) => o.speciesId === "player")
-    const maxGeneration = mine.reduce((m, o) => Math.max(m, o.generation), 0)
-    const startGenome = world.species.player.genome
-    const target = evolutionTarget(readable(world), "player")
-    const counters = world.counters.player
-    const mean = meanGenome(mine.map((o) => o.genome))
-    return html`
-      <aside class="stats" aria-label="Your colony">
-        <h2>Your strain</h2>
-        <dl class="counters">
-          <div>
-            <dt>Generation</dt>
-            <dd>${maxGeneration}</dd>
-          </div>
-          <div>
-            <dt>Births</dt>
-            <dd>${counters.births}</dd>
-          </div>
-          <div>
-            <dt>Kills</dt>
-            <dd>${counters.kills}</dd>
-          </div>
-          <div>
-            <dt>Deaths</dt>
-            <dd>${counters.deaths}</dd>
-          </div>
-        </dl>
-        <ul class="drift" aria-label="Average genome">
-          ${GENES.map((gene) => {
-            const value = mean ? mean[gene] : 0
-            const delta = value - startGenome[gene]
-            return html`<li data-gene=${gene}>
-              <span>${GENE_INFO[gene].label}</span>
-              <span class="gene-bar"
-                ><span style="width:${value}%"></span>${
-                  target
-                    ? html`<i
-                        class="target"
-                        style="left:${target[gene]}%"
-                        title="Evolution target"
-                      ></i>`
-                    : nothing
-                }</span
-              >
-              <strong>${value.toFixed(0)}</strong>
-              <em class=${delta > 0.5 ? "up" : delta < -0.5 ? "down" : ""}
-                >${Math.abs(delta) < 0.5 ? "·" : `${delta > 0 ? "+" : ""}${delta.toFixed(1)}`}</em
-              >
-            </li>`
-          })}
-        </ul>
-      </aside>
-      <section class="dock" aria-label="Abilities">
-        <div class="dna" aria-label="DNA">
-          <span>DNA</span><strong>${view.dna}</strong>
-          ${dnaPops.map(
-            (pop) =>
-              html`<em
-                class=${pop.delta > 0 ? "dna-pop gain" : "dna-pop spend"}
-                aria-hidden="true"
-                >${pop.delta > 0 ? "+" : "−"}${Math.abs(pop.delta)}</em
-              >`,
-          )}
-        </div>
-        <div class="abilities">
-          ${view.abilities.map((ability) => {
-            const info = ABILITY_INFO[ability.id]
-            const progress = ability.cooldownSeconds
-              ? 1 - ability.cooldownRemaining / ability.cooldownSeconds
-              : 1
-            const active =
-              (ability.id === "bloodlust" && view.bloodlustSecondsLeft > 0) ||
-              (ability.id === "toxic-bloom" && targeting)
-            return html`<button
-              type="button"
-              class="ability"
-              data-ability=${ability.id}
-              ?disabled=${!ability.available}
-              aria-pressed=${active}
-              title=${ability.reason ? (REASONS[ability.reason] ?? ability.reason) : info.blurb}
-              style="--progress:${progress}"
-              @click=${() => useAbility(ability.id)}
-            >
-              <kbd>${info.key}</kbd>
-              <span class="ability-name">${info.label}</span>
-              <span class="ability-meta"
-                >${
-                  ability.cooldownRemaining > 0
-                    ? `${Math.ceil(ability.cooldownRemaining)}s`
-                    : `${ability.dnaCost} DNA`
-                }</span
-              >
-            </button>`
-          })}
-        </div>
-        ${
-          view.bloodlustSecondsLeft > 0
-            ? html`<p class="status-chip lust">
-                Bloodlust ${Math.ceil(view.bloodlustSecondsLeft)}s
-              </p>`
-            : nothing
-        }
-        ${
-          targeting
-            ? html`<p class="status-chip">
-                Click the arena to release Toxic Bloom · Esc cancels
-              </p>`
-            : nothing
-        }
-      </section>
-      ${
-        view.offer
-          ? html`<section
-              class="offer"
-              role="dialog"
-              aria-label="Choose a mutation"
-            >
-              <h2>
-                Directed evolution
-                <span>${Math.ceil(view.offer.secondsLeft)}s</span>
-              </h2>
-              <div class="choices">
-                ${view.offer.choices.map(
-                  (choice, index) =>
-                    html`<button
-                      type="button"
-                      class="choice"
-                      @click=${() =>
-                        dispatch({
-                          type: "SELECT_MUTATION",
-                          speciesId: "player",
-                          mutationId: choice.id,
-                        })}
-                    >
-                      <kbd>${index + 1}</kbd>
-                      <strong>${choice.label.split(":")[0]}</strong>
-                      <span>${choice.label.split(":")[1]?.trim()}</span>
-                    </button>`,
-                )}
-              </div>
-            </section>`
-          : nothing
-      }
-    `
-  }
-
-  const renderResults = (world: WorldSnapshot) => {
-    if (world.match.phase !== "finished") return nothing
-    const { result } = world.match
-    const [winner, runnerUp] = result.winnerIds
-    const headline = runnerUp
-      ? "Draw"
-      : winner
-        ? `${world.species[winner].name} wins`
-        : "All species extinct"
-    if (!announced) {
-      announced = true
-      if (winner === "player" && !runnerUp) sound?.play("victory")
-    }
-    const generation = (id: SpeciesId) =>
-      world.organisms
-        .filter((o) => o.speciesId === id)
-        .reduce((m, o) => Math.max(m, o.generation), 0)
-    return html`<section
-      class="overlay results"
-      role="dialog"
-      aria-label="Match results"
+const speedPicker = (
+  value: number,
+  speeds: readonly number[],
+  onChange: (speed: number) => void,
+) => html`
+  <label class="speed"
+    ><span class="sr-only">Speed</span>
+    <select
+      @change=${(event: Event) =>
+        onChange(Number((event.currentTarget as HTMLSelectElement).value))}
     >
-      <p class="result" aria-live="polite" data-winner=${winner ?? "none"}>
-        ${headline}
+      ${speeds.map(
+        (speed) =>
+          html`<option value=${speed} ?selected=${speed === value}>
+            ${speed}x
+          </option>`,
+      )}
+    </select></label
+  >
+`
+
+export function topBar(
+  ui: Ui,
+  options: {
+    world: WorldSnapshot
+    session: Session
+    info: MatchInfo
+    latencyMs: number | null
+    drawer: boolean
+    onPause: () => void
+    onDrawer: () => void
+    onLeave: () => void
+  },
+) {
+  const { world, session, info } = options
+  const { clock: time, mode } = session
+  const { muted, keys } = ui.services.view.settings
+  const left = world.config.durationSeconds - world.match.elapsedSeconds
+  const replay = mode === "replay"
+  const pause = time?.paused ? "Resume" : "Pause"
+  const sound = muted ? "Turn sound on" : "Turn sound off"
+  return html`
+    <header class="hud-top">
+      <div
+        class="hud-clock ${left <= ENDING_SECONDS && !replay ? "ending" : ""}"
+      >
+        <strong role="timer" aria-label="Time left"
+          >${clock(Math.ceil(left))}</strong
+        >
+        <span
+          >${biomeOf(world).name}${
+            options.latencyMs === null
+              ? ""
+              : `, ${Math.round(options.latencyMs)} ms`
+          }</span
+        >
+        ${
+          info.challenge
+            ? html`<span class="goal">${info.challenge.goal}</span>`
+            : nothing
+        }
+      </div>
+      <div class="hud-actions">
+        ${
+          time && !replay
+            ? html`${speedPicker(
+                  time.speed,
+                  world.config.sandbox ? FAST_SPEEDS : SOLO_SPEEDS,
+                  (speed) => {
+                    time.setSpeed(speed)
+                    ui.refresh()
+                  },
+                )}
+                <button
+                  type="button"
+                  aria-pressed=${time.paused ? "true" : "false"}
+                  aria-label=${pause}
+                  title="${pause} (${keyName(keys.pause)})"
+                  @click=${options.onPause}
+                >
+                  ${icon(time.paused ? "play" : "pause")}
+                </button>`
+            : nothing
+        }
+        <button
+          type="button"
+          aria-label=${sound}
+          title=${sound}
+          @click=${() => ui.changeSettings({ muted: !muted })}
+        >
+          ${icon(muted ? "muted" : "sound")}
+        </button>
+        <button
+          type="button"
+          class="with-label"
+          aria-label="Evolution"
+          aria-expanded=${options.drawer ? "true" : "false"}
+          @click=${options.onDrawer}
+        >
+          ${icon("tree")}<span>Evolution</span>
+        </button>
+        <button
+          type="button"
+          class="with-label"
+          aria-label="Leave match"
+          @click=${options.onLeave}
+        >
+          ${icon("leave")}<span>Leave</span>
+        </button>
+      </div>
+    </header>
+  `
+}
+
+export function standings(
+  ui: Ui,
+  world: WorldSnapshot,
+  population: Population,
+  focusId: SpeciesId,
+  viewerId: SpeciesId | null,
+) {
+  const colonies = world.config.colonies.map(({ id }) => world.species[id]!)
+  let total = 0
+  for (const count of Object.values(population)) total += count
+  const teams = [...new Set(colonies.map(({ team }) => team))]
+  const grouped = teams.length < colonies.length
+  const myTeam = world.species[focusId]!.team
+  const row = (c: (typeof colonies)[number]) => {
+    const count = population[c.id] ?? 0
+    const share = total ? count / total : 0
+    return html`<li
+      class="${c.id === focusId ? "mine" : ""} ${count ? "" : "gone"}"
+      style="--c:${lineColor(ui, c.color)}"
+    >
+      <i class="swatch" aria-hidden="true"></i>
+      <span class="who"
+        ><span>${c.name}</span>${
+          c.id === viewerId && c.name !== "You"
+            ? html`<span class="tag">You</span>`
+            : nothing
+        }</span
+      >
+      <strong>${count}</strong>
+      <span class="part">${count ? percent(share) : "out"}</span>
+      <span class="bar" aria-hidden="true"
+        ><i style="transform:scaleX(${share})"></i
+      ></span>
+    </li>`
+  }
+  const sum = (team: number) =>
+    colonies.reduce(
+      (n, c) => n + (c.team === team ? (population[c.id] ?? 0) : 0),
+      0,
+    )
+  return html`
+    <section
+      class="standings"
+      data-count=${colonies.length}
+      aria-label="Living cells by colony"
+    >
+      ${
+        grouped
+          ? teams
+              .sort((a, b) => Number(b === myTeam) - Number(a === myTeam))
+              .map(
+                (team) =>
+                  html`<h2>
+                      Team
+                      ${team + 1}${team === myTeam && viewerId ? ", yours" : ""}
+                      <strong>${sum(team)}</strong>
+                    </h2>
+                    <ol>
+                      ${colonies.filter((c) => c.team === team).map(row)}
+                    </ol>`,
+              )
+          : html`<ol>
+              ${[
+                ...colonies.filter((c) => c.id === focusId),
+                ...colonies.filter((c) => c.id !== focusId),
+              ].map(row)}
+            </ol>`
+      }
+    </section>
+  `
+}
+
+/** Why a button is unavailable, short enough to sit on it. */
+export function abilityNote(ability: AbilityView, dna: number): string {
+  switch (ability.reason) {
+    case null:
+      return `${ability.dnaCost} DNA`
+    case "on-cooldown":
+      return `${Math.ceil(ability.cooldownRemaining)} s`
+    case "insufficient-dna":
+      return `${ability.dnaCost - dna} short`
+    case "offer-open":
+      return "Pick a card"
+    default:
+      return "Not now"
+  }
+}
+
+export interface DnaPop {
+  id: number
+  delta: number
+  at: number
+}
+
+export function dock(
+  ui: Ui,
+  view: GameplayView,
+  options: {
+    aiming: AbilityId | null
+    pops: readonly DnaPop[]
+    onAbility: (slot: number) => void
+    onStance: (stance: Stance) => void
+  },
+) {
+  const { keys } = ui.services.view.settings
+  return html`
+    <section class="dock" aria-label="Commands">
+      <div class="dna">
+        <strong>${view.dna}</strong><span>DNA</span>
+        ${options.pops.map(
+          (pop) =>
+            html`<em
+              class=${pop.delta > 0 ? "gain" : "spend"}
+              aria-hidden="true"
+              >${signed(pop.delta)}</em
+            >`,
+        )}
+      </div>
+      <div class="stances" role="group" aria-label="Stance">
+        ${STANCE_IDS.map(
+          (stance) =>
+            html`<button
+              type="button"
+              data-stance=${stance}
+              aria-pressed=${stance === view.stance ? "true" : "false"}
+              aria-disabled=${
+                view.stanceCooldown > 0 && stance !== view.stance
+                  ? "true"
+                  : "false"
+              }
+              title=${STANCE_TEXT[stance].blurb}
+              @click=${() => options.onStance(stance)}
+            >
+              ${STANCE_TEXT[stance].name}
+            </button>`,
+        )}
+      </div>
+      <div class="abilities" role="group" aria-label="Abilities">
+        ${view.abilities.map((ability, slot) => {
+          const text = ABILITY_TEXT[ability.id]
+          const aiming = options.aiming === ability.id
+          const note = aiming ? "Pick a spot" : abilityNote(ability, view.dna)
+          const sweep = ability.cooldownSeconds
+            ? ability.cooldownRemaining / ability.cooldownSeconds
+            : 0
+          return html`<button
+            type="button"
+            class="ability"
+            data-ability=${ability.id}
+            aria-disabled=${ability.available ? "false" : "true"}
+            aria-pressed=${aiming ? "true" : "false"}
+            title="${text.blurb} Costs ${ability.dnaCost} DNA."
+            @click=${() => options.onAbility(slot)}
+          >
+            <i
+              class="sweep"
+              aria-hidden="true"
+              style="transform:scaleY(${sweep.toFixed(3)})"
+            ></i>
+            <kbd>${keyName(keys[`ability${slot + 1}` as "ability1"])}</kbd>
+            ${icon(ability.id)}
+            <span class="name">${text.name}</span>
+            <span class="note">${note}</span>
+          </button>`
+        })}
+      </div>
+    </section>
+  `
+}
+
+export function offerCards(
+  offer: NonNullable<GameplayView["offer"]>,
+  seconds: number,
+  onChoose: (index: number) => void,
+) {
+  return html`
+    <section class="offer" aria-labelledby="offer-title">
+      <h2 id="offer-title">
+        Pick a mutation <span>${Math.ceil(offer.secondsLeft)} s</span>
+      </h2>
+      <span class="offer-time" aria-hidden="true"
+        ><i style="transform:scaleX(${offer.secondsLeft / seconds})"></i
+      ></span>
+      <ol>
+        ${offer.choices.map((option, index) => {
+          const [name] = option.label.split(":")
+          const changes = Object.entries(option.delta) as [
+            keyof Genome,
+            number,
+          ][]
+          return html`<li>
+            <button type="button" @click=${() => onChoose(index)}>
+              <kbd>${index + 1}</kbd>
+              <strong>${name}</strong>
+              ${changes.map(
+                ([gene, delta]) =>
+                  html`<span class=${delta > 0 ? "up" : "down"}
+                    >${signed(delta)} ${GENE_TEXT[gene].name}</span
+                  >`,
+              )}
+            </button>
+          </li>`
+        })}
+      </ol>
+    </section>
+  `
+}
+
+export const eventFeed = (items: readonly FeedItem[]) => html`
+  <ol class="feed" aria-label="Events">
+    ${items.map((item) => html`<li data-tone=${item.tone}>${item.text}</li>`)}
+  </ol>
+`
+
+/** Newest first. Long lines keep both ends and sum up the middle. */
+function lineageRows(line: readonly Ancestor[]) {
+  const kept = 4
+  const oldest = line.at(-1)
+  const cut = line.length > kept + 2
+  const row = (cell: Ancestor) => {
+    const parent = line.find((c) => c.id === cell.parentId)
+    return html`<li>
+      <span
+        >${cell.generation === 0 ? "Founder" : `Gen ${cell.generation}`}</span
+      >
+      <span
+        >${
+          parent
+            ? geneShift(cell.genome, parent.genome) || "Exact copy"
+            : cell.parentId
+              ? "Earlier ancestors were not seen"
+              : "The starting strain"
+        }</span
+      >
+    </li>`
+  }
+  return html`<ol class="lineage" aria-label="Ancestors, newest first">
+    ${(cut ? line.slice(0, kept) : line).map(row)}
+    ${
+      cut
+        ? html`<li class="muted">
+              <span></span
+              ><span
+                >${plural(line.length - kept - 1, "generation")} between</span
+              >
+            </li>
+            ${row(oldest!)}`
+        : nothing
+    }
+    ${
+      oldest && line.length > 1 && !oldest.parentId
+        ? html`<li class="sum">
+            <span>In total</span
+            ><span
+              >${geneShift(line[0]!.genome, oldest.genome, 3) || "No change"}</span
+            >
+          </li>`
+        : nothing
+    }
+  </ol>`
+}
+
+export function inspector(
+  ui: Ui,
+  world: WorldSnapshot,
+  organismId: string,
+  observer: Observer,
+  onClose: () => void,
+) {
+  const o = world.organisms.find((cell) => cell.id === organismId)
+  const close = html`<button
+    type="button"
+    class="quiet"
+    aria-label="Close organism details"
+    @click=${onClose}
+  >
+    ${icon("close")}
+  </button>`
+  if (!o) {
+    const death = observer.deathOf(organismId)
+    return html`<section class="inspector" aria-label="Organism">
+      <header>
+        <h2>This cell has died</h2>
+        ${close}
+      </header>
+      <p>
+        ${death ? `It died ${CAUSE_TEXT[death.cause]}.` : "It is no longer in the dish."}
       </p>
-      <p class="subtitle">
-        ${result.reason === "elimination" ? "Last colony standing" : "Most cells when time ran out"}
-      </p>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Colony</th>
-            <th scope="col">Alive</th>
-            <th scope="col">Births</th>
-            <th scope="col">Kills</th>
-            <th scope="col">Deaths</th>
-            <th scope="col">Top gen</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${SPECIES_IDS.map((id) => {
-            const c = world.counters[id]
-            return html`<tr data-species=${id}>
-              <th scope="row">
-                <span class="dot"></span>${world.species[id].name}
-              </th>
-              <td>${result.population[id]}</td>
-              <td>${c.births}</td>
-              <td>${c.kills}</td>
-              <td>${c.deaths}</td>
-              <td>${generation(id)}</td>
-            </tr>`
-          })}
-        </tbody>
-      </table>
-      <button type="button" class="primary" @click=${reset}>Play again</button>
     </section>`
   }
-
-  return Object.assign(renderHud, {
-    togglePause,
-    setTargeting(value: boolean) {
-      targeting = value
-      rerender()
-    },
-    /** Choice ids of the open evolution offer, for number keys. */
-    offerChoiceIds: () =>
-      lastWorld
-        ? (getGameplayView(readable(lastWorld), "player").offer?.choices.map(
-            (c) => c.id,
-          ) ?? [])
-        : [],
-  })
+  const species = world.species[o.speciesId]!
+  const clade = world.clades[o.clade]
+  const traits = phenotype(o.genome as Genome)
+  const meter = (label: string, value: number, max: number) => html`
+    <div>
+      <dt>${label}</dt>
+      <dd>
+        <span class="bar" aria-hidden="true"
+          ><i style="transform:scaleX(${Math.min(1, value / max)})"></i></span
+        >${Math.round(value)} of ${Math.round(max)}
+      </dd>
+    </div>
+  `
+  return html`
+    <section
+      class="inspector"
+      aria-label="Organism"
+      style="--c:${lineColor(ui, species.color)}"
+    >
+      <header>
+        <h2>
+          ${swatch(ui, species.color)}
+          ${
+            clade && clade.parentId !== null
+              ? `${clade.name} of ${species.name}`
+              : species.name
+          }
+        </h2>
+        ${close}
+      </header>
+      <p>
+        ${BEHAVIOR_TEXT[o.behavior]}. Generation
+        ${o.generation}${o.kills ? `, ${plural(o.kills, "kill")}` : ""}.
+      </p>
+      <dl class="meters">
+        ${meter("Health", o.health, traits.maxHealth)}
+        ${meter("Energy", o.energy, traits.maxEnergy)}
+      </dl>
+      ${geneRows(o.genome, species.genome, "Genes against the founders")}
+      ${
+        traits.adaptations.length
+          ? html`<ul class="expressed">
+              ${traits.adaptations.map(
+                (id) =>
+                  html`<li>
+                    <strong>${ADAPTATIONS[id].name}</strong>
+                    ${ADAPTATIONS[id].blurb}
+                  </li>`,
+              )}
+            </ul>`
+          : nothing
+      }
+      <h3>Lineage</h3>
+      ${lineageRows(observer.lineage(o.id))}
+    </section>
+  `
 }
 
-function draftsOf(genome: Readonly<Genome>): Record<Gene, string> {
-  return Object.fromEntries(
-    GENES.map((gene) => [gene, String(genome[gene])]),
-  ) as Record<Gene, string>
+export function minimap(
+  ui: Ui,
+  world: WorldSnapshot,
+  options: {
+    cursor: Point | null
+    commands: boolean
+    aiming: AbilityId | null
+    inspecting: boolean
+    onInspect: () => void
+    onLook: (at: Point) => void
+    onKey: (event: KeyboardEvent) => void
+  },
+) {
+  const { battlefield } = ui.services
+  const { width, height } = world.arena
+  const look = (event: PointerEvent) => {
+    if (event.type === "pointermove" && event.buttons === 0) return
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    options.onLook({
+      x: ((event.clientX - box.left) / box.width) * width,
+      // The arena's origin is at the bottom left.
+      y: (1 - (event.clientY - box.top) / box.height) * height,
+    })
+  }
+  const { cursor } = options
+  const label = !options.commands
+    ? "Minimap. Arrow keys move the view."
+    : options.aiming
+      ? `Minimap. Arrow keys move the target, Enter releases ${ABILITY_TEXT[options.aiming].name}.`
+      : "Minimap. Arrow keys move a marker, Enter calls your colony there, Backspace drives it away."
+  return html`
+    <section class="map" aria-label="Map">
+      <div
+        class="minimap"
+        role="application"
+        tabindex="0"
+        aria-label=${label}
+        @pointerdown=${look}
+        @pointermove=${look}
+        @keydown=${options.onKey}
+      >
+        <canvas width="320" height="320"></canvas>
+        ${
+          cursor
+            ? html`<i
+                class="map-cursor"
+                style="left:${(cursor.x / width) * 100}%;top:${(1 - cursor.y / height) * 100}%"
+              ></i>`
+            : nothing
+        }
+      </div>
+      <div class="map-zoom" role="group" aria-label="View">
+        <button
+          type="button"
+          class="inspect"
+          aria-label="Read a cell"
+          title="Read a cell (Alt+click)"
+          aria-pressed=${options.inspecting ? "true" : "false"}
+          @click=${options.onInspect}
+        >
+          ${icon("inspect")}
+        </button>
+        <button
+          type="button"
+          aria-label="Zoom in"
+          @click=${() => battlefield.zoom(1.4)}
+        >
+          ${icon("plus")}
+        </button>
+        <button
+          type="button"
+          aria-label="Zoom out"
+          @click=${() => battlefield.zoom(1 / 1.4)}
+        >
+          ${icon("minus")}
+        </button>
+        <button
+          type="button"
+          aria-label="Show the whole dish"
+          @click=${() => battlefield.recenter()}
+        >
+          ${icon("centre")}
+        </button>
+      </div>
+    </section>
+  `
 }
 
-function parseDraft(text: string) {
-  return /^\d+$/.test(text) ? Number(text) : NaN
+const TOOLS: { id: SandboxTool; name: string; placed: boolean }[] = [
+  { id: "food", name: "Food", placed: true },
+  { id: "vent", name: "Eruption", placed: true },
+  { id: "frost", name: "Frost", placed: true },
+  { id: "toxin", name: "Poison", placed: true },
+  { id: "famine", name: "Famine", placed: false },
+  { id: "dna", name: "10 DNA for all", placed: false },
+]
+
+export const sandboxTools = (
+  armed: SandboxTool | null,
+  onTool: (tool: SandboxTool, placed: boolean) => void,
+) => html`
+  <section class="tools" aria-label="Sandbox tools">
+    <h2>Tools</h2>
+    <div>
+      ${TOOLS.map(
+        ({ id, name, placed }) =>
+          html`<button
+            type="button"
+            data-tool=${id}
+            aria-pressed=${placed ? (armed === id ? "true" : "false") : nothing}
+            @click=${() => onTool(id, placed)}
+          >
+            ${name}
+          </button>`,
+      )}
+    </div>
+    <p class="hint">
+      ${armed ? "Click the dish to place it. Click the tool again to stop." : "Pick a tool, then click the dish."}
+    </p>
+  </section>
+`
+
+/** For spectators and replays: whose numbers the panels show. */
+export function followPicker(
+  world: WorldSnapshot,
+  followId: SpeciesId,
+  onFollow: (id: SpeciesId) => void,
+) {
+  const followed = world.species[followId]!
+  const counters = world.counters[followId]!
+  return html`
+    <section class="follow" aria-label="Followed colony">
+      <label for="follow">Follow</label>
+      <select
+        id="follow"
+        @change=${(event: Event) =>
+          onFollow((event.currentTarget as HTMLSelectElement).value)}
+      >
+        ${world.config.colonies.map(
+          ({ id }) =>
+            html`<option value=${id} ?selected=${id === followId}>
+              ${world.species[id]!.name}
+            </option>`,
+        )}
+      </select>
+      <p>
+        ${STANCE_TEXT[followed.stance].name} stance,
+        ${plural(counters.births, "birth")}, ${plural(counters.kills, "kill")},
+        ${plural(counters.deaths, "death")}
+      </p>
+    </section>
+  `
 }
 
-function sameGenome(a: Genome, b: Genome) {
-  return GENES.every((gene) => a[gene] === b[gene])
+/** Recorded markers carry rule ids; players read names. */
+function markerText(label: string) {
+  const id = label.split(/[ :]+/).at(-1)!
+  const name =
+    ABILITY_TEXT[id as AbilityId]?.name ?? ADAPTATIONS[id as AdaptationId]?.name
+  return name
+    ? label.slice(0, -id.length) + name
+    : label.charAt(0).toUpperCase() + label.slice(1)
 }
 
-function meanGenome(genomes: readonly Genome[]): Genome | null {
-  if (genomes.length === 0) return null
-  const mean = { aggression: 0, mobility: 0, metabolism: 0, reproduction: 0 }
-  for (const genome of genomes)
-    for (const gene of GENES) mean[gene] += genome[gene] / genomes.length
-  return mean
-}
-
-function clock(elapsedSeconds: number) {
-  const seconds = Math.max(0, Math.ceil(MATCH_SECONDS - elapsedSeconds))
-  return `${Math.floor(seconds / SECONDS_PER_MINUTE)}:${String(seconds % SECONDS_PER_MINUTE).padStart(2, "0")}`
-}
-
-function describeBudget(genome: Readonly<Genome>) {
-  const allocated = GENES.reduce((sum, gene) => sum + genome[gene], 0)
-  const remaining = GENOME_BUDGET - allocated
-  if (Number.isNaN(remaining))
-    return `Enter whole numbers from 0 to ${GENOME_BUDGET}.`
-  if (remaining < 0)
-    return `${Math.abs(remaining)} over the ${GENOME_BUDGET}-point budget.`
-  return `${remaining} of ${GENOME_BUDGET} points left to allocate.`
+export function timelineBar(
+  ui: Ui,
+  session: Session,
+  tick: number,
+  tickSeconds: number,
+  onSeek: (tick: number) => void,
+) {
+  const { timeline, clock: time } = session
+  if (!timeline || !time) return nothing
+  const { durationTicks, markers } = timeline
+  const at = (t: number) => clock(t * tickSeconds)
+  return html`
+    <section class="timeline" aria-label="Replay controls">
+      <button
+        type="button"
+        class="primary"
+        aria-label=${time.paused ? "Play" : "Pause"}
+        @click=${() => {
+          if (time.paused && tick >= durationTicks) onSeek(0)
+          time.setPaused(!time.paused)
+          ui.refresh()
+        }}
+      >
+        ${icon(time.paused ? "play" : "pause")}
+      </button>
+      <span class="time">${at(tick)} of ${at(durationTicks)}</span>
+      <div class="scrub">
+        <input
+          type="range"
+          min="0"
+          max=${durationTicks}
+          step="30"
+          aria-label="Position"
+          aria-valuetext=${at(tick)}
+          style="--fill:${durationTicks ? tick / durationTicks : 0}"
+          .value=${String(tick)}
+          @change=${(event: Event) =>
+            onSeek(Number((event.currentTarget as HTMLInputElement).value))}
+        />
+        ${markers.map(
+          (m) =>
+            html`<i
+              class="scrub-mark"
+              data-kind=${m.kind}
+              style="left:${(m.tick / (durationTicks || 1)) * 100}%"
+            ></i>`,
+        )}
+      </div>
+      ${speedPicker(time.speed, FAST_SPEEDS, (speed) => {
+        time.setSpeed(speed)
+        ui.refresh()
+      })}
+      <details class="events">
+        <summary>${plural(markers.length, "event")}</summary>
+        <ol>
+          ${markers.map(
+            (m) =>
+              html`<li>
+                <button type="button" @click=${() => onSeek(m.tick)}>
+                  <span>${at(m.tick)}</span> ${markerText(m.label)}
+                </button>
+              </li>`,
+          )}
+        </ol>
+      </details>
+    </section>
+  `
 }

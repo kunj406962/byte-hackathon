@@ -1,0 +1,113 @@
+{
+  "date": "2026-12-24",
+  "environment": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+  "scope": "Local workstation only. Random match seeds differ. Two-room uncompressed skippedTicks includes earlier runs.",
+  "warmUpSeconds": 20,
+  "runs": {
+    "uncompressed_two_rooms": {
+      "rooms": 2,
+      "humans": 2,
+      "size": 8,
+      "seconds": 30,
+      "peakCells": 288,
+      "wireKilobytesPerSecondPerPlayer": 20.4,
+      "kilobytesPerSecondPerPlayer": 20.3,
+      "framesPerSecond": 10,
+      "frameGapMs": {
+        "p50": 100,
+        "p95": 102.4,
+        "p99": 105.1
+      },
+      "commandMs": {
+        "p50": 20.6,
+        "p95": 35.2
+      },
+      "server": {
+        "connections": 4,
+        "players": 4,
+        "rooms": 2,
+        "matches": 2,
+        "searching": 0,
+        "tickMs": {
+          "p50": 1.621,
+          "p95": 3.68,
+          "max": 9.116
+        },
+        "skippedTicks": 16,
+        "memoryMb": 83,
+        "durable": false,
+        "draining": false
+      }
+    },
+    "compressed_two_rooms": {
+      "rooms": 2,
+      "humans": 2,
+      "size": 8,
+      "seconds": 30,
+      "peakCells": 307,
+      "wireKilobytesPerSecondPerPlayer": 14.4,
+      "kilobytesPerSecondPerPlayer": 21.1,
+      "framesPerSecond": 10,
+      "frameGapMs": {
+        "p50": 100,
+        "p95": 101.3,
+        "p99": 101.7
+      },
+      "commandMs": {
+        "p50": 25.6,
+        "p95": 31.6
+      },
+      "server": {
+        "connections": 4,
+        "players": 4,
+        "rooms": 2,
+        "matches": 2,
+        "searching": 0,
+        "tickMs": {
+          "p50": 1.785,
+          "p95": 2.83,
+          "max": 4.006
+        },
+        "skippedTicks": 0,
+        "memoryMb": 102,
+        "durable": false,
+        "draining": false
+      }
+    },
+    "compressed_five_rooms": {
+      "rooms": 5,
+      "humans": 2,
+      "size": 8,
+      "seconds": 60,
+      "peakCells": 292,
+      "wireKilobytesPerSecondPerPlayer": 13.2,
+      "kilobytesPerSecondPerPlayer": 19.2,
+      "framesPerSecond": 10,
+      "frameGapMs": {
+        "p50": 100,
+        "p95": 102.9,
+        "p99": 104.7
+      },
+      "commandMs": {
+        "p50": 23.9,
+        "p95": 35.5
+      },
+      "server": {
+        "connections": 10,
+        "players": 10,
+        "rooms": 5,
+        "matches": 5,
+        "searching": 0,
+        "tickMs": {
+          "p50": 3.303,
+          "p95": 5.861,
+          "max": 7.684
+        },
+        "skippedTicks": 0,
+        "memoryMb": 122,
+        "durable": false,
+        "draining": false
+      }
+    }
+  }
+}
